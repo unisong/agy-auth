@@ -47,7 +47,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\Setup.ps1 `
 - `agy-auth/ui-state.json` 是窗口布局，删除后恢复默认大小。自检使用临时布局文件。
 - 编译产物、快捷方式、日志、自检截图、配置和账号文件都被本目录的 `.gitignore` 排除。
 
-“更新工具”仅快进 `unisong/agy-auth` 的 `main`，遇到本地源码改动则停止，校验后重新构建 Go 程序。GUI 源码也随 Git 更新；**C# 管理器或启动器修改后，关闭已有窗口并重新运行 Setup**。源码更新不迁移已有账号库，不改 `.gemini` 的个人汉化配置。
+“更新工具”（`Update-AgyAuth.ps1`）仅快进 `unisong/agy-auth` 的 `main`，遇到本地源码改动则停止；通过静态检查、Go 编译与假凭据隔离验收后，会继续调用 `windows/Sync-Deployment.ps1` 自动将新版界面、图标、脚本与启动器同步到运行目录，重新编译 `bin/AgyAuthManager.exe` 与 `../launcher/AntigravityLauncher.exe`（支持在旧进程运行时安全重命名替换），运行界面 `-SelfTest` 并刷新快捷方式图标。源码更新不迁移已有账号库，不覆盖 `settings.json` 中的本机路径，也不改 `.gemini` 的个人汉化配置。
+
+若既有分离式部署（外层运行目录 + 内嵌 `source/` 仓库）仍停留在未集成同步能力的旧版 `Update-AgyAuth.ps1`，在 `source/` 拉取最新 `main` 后，于部署根目录执行一次即可完成全量升级，此后均可通过“一键更新工具”自动完成全量同步：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\source\windows\Sync-Deployment.ps1
+```
 
 更新入口需要 PATH 中可用的 `go.exe`（或既有部署的 `agy-auth/toolchain/go/bin/go.exe`）。Setup 的 `-GoBinary` 参数只适用于本次构建，不修改系统 PATH。
 

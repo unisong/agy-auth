@@ -5,8 +5,11 @@ $wpf = Join-Path $fw 'WPF'
 $src = Join-Path $PSScriptRoot 'AgyAuthManager.cs'
 $icon = Join-Path $PSScriptRoot 'ui\assets\agy-auth.ico'
 $manifest = Join-Path $PSScriptRoot 'ui\assets\AgyAuthManager.manifest'
-$target = Join-Path $PSScriptRoot 'bin\AgyAuthManager.exe'
-$stage = Join-Path $PSScriptRoot 'bin\AgyAuthManager.next.exe'
+$binDir = Join-Path $PSScriptRoot 'bin'
+New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+$target = Join-Path $binDir 'AgyAuthManager.exe'
+$stage = Join-Path $binDir 'AgyAuthManager.next.exe'
+$previous = Join-Path $binDir 'AgyAuthManager.previous.exe'
 
 $argsList = @(
     '/nologo',
@@ -29,5 +32,20 @@ $argsList += $src
 
 & $compiler @argsList
 if ($LASTEXITCODE -ne 0) { throw 'AgyAuthManager build failed.' }
-Move-Item -LiteralPath $stage -Destination $target -Force
+
+foreach ($stale in @(Get-ChildItem -LiteralPath $binDir -Filter 'AgyAuthManager.old.*.exe' -File -ErrorAction SilentlyContinue)) {
+    try { Remove-Item -LiteralPath $stale.FullName -Force -ErrorAction Stop } catch { }
+}
+if (Test-Path -LiteralPath $target -PathType Leaf) {
+    try { Copy-Item -LiteralPath $target -Destination $previous -Force -ErrorAction Stop } catch { }
+    try {
+        Move-Item -LiteralPath $stage -Destination $target -Force -ErrorAction Stop
+        Write-Output 'AGY_AUTH_MANAGER_BUILD_OK'
+        return
+    } catch {
+        $aside = Join-Path $binDir ('AgyAuthManager.old.' + ([Guid]::NewGuid().ToString('N').Substring(0, 8)) + '.exe')
+        Move-Item -LiteralPath $target -Destination $aside -Force -ErrorAction Stop
+    }
+}
+Move-Item -LiteralPath $stage -Destination $target -Force -ErrorAction Stop
 Write-Output 'AGY_AUTH_MANAGER_BUILD_OK'

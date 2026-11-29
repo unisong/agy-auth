@@ -19,8 +19,20 @@ $argsList += (Join-Path $PSScriptRoot 'AntigravityLauncher.cs')
 
 & $compiler @argsList
 if ($LASTEXITCODE -ne 0) { throw 'Launcher build failed.' }
-if (Test-Path -LiteralPath $target) {
-    try { Copy-Item -LiteralPath $target -Destination $previous -Force } catch { }
+
+foreach ($stale in @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'AntigravityLauncher.old.*.exe' -File -ErrorAction SilentlyContinue)) {
+    try { Remove-Item -LiteralPath $stale.FullName -Force -ErrorAction Stop } catch { }
 }
-Move-Item -LiteralPath $stage -Destination $target -Force
+if (Test-Path -LiteralPath $target -PathType Leaf) {
+    try { Copy-Item -LiteralPath $target -Destination $previous -Force -ErrorAction Stop } catch { }
+    try {
+        Move-Item -LiteralPath $stage -Destination $target -Force -ErrorAction Stop
+        Write-Output 'WINDOWLESS_LAUNCHER_BUILD_OK'
+        return
+    } catch {
+        $aside = Join-Path $PSScriptRoot ('AntigravityLauncher.old.' + ([Guid]::NewGuid().ToString('N').Substring(0, 8)) + '.exe')
+        Move-Item -LiteralPath $target -Destination $aside -Force -ErrorAction Stop
+    }
+}
+Move-Item -LiteralPath $stage -Destination $target -Force -ErrorAction Stop
 Write-Output 'WINDOWLESS_LAUNCHER_BUILD_OK'

@@ -54,9 +54,16 @@ try {
     if (!$target.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase) -or !$stage.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) { throw '程序替换路径超出本目录。' }
     if (Test-Path -LiteralPath $target) { Copy-Item -LiteralPath $target -Destination (Join-Path $root 'bin\agy-auth.previous.exe') -Force }
     Move-Item -LiteralPath $stage -Destination $target -Force
+
+    $syncScript = Join-Path $repo 'windows\Sync-Deployment.ps1'
+    if (Test-Path -LiteralPath $syncScript -PathType Leaf) {
+        & $syncScript -DeployRoot $root
+        if ($LASTEXITCODE -ne 0) { throw 'Windows 界面或启动器同步失败。' }
+    }
+
     $manifest = [ordered]@{ repository=$origin; commit=(Invoke-SourceGit @('rev-parse','HEAD') | Select-Object -First 1).Trim(); version=$version; binary_sha256=(Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash; updated_at=[DateTimeOffset]::Now.ToString('o') }
     $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'deployment.json') -Encoding UTF8
-    Write-Host '更新完成。账号库、窗口和快捷入口均已保留。'
+    Write-Host '更新完成。CLI、原生账号管理界面、启动器、图标与快捷入口均已同步。'
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1
