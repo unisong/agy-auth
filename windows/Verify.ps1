@@ -1,6 +1,7 @@
 ﻿[CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
+& (Join-Path $PSScriptRoot 'agy-auth\Build-Manager.ps1')
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 foreach ($script in @('agy-auth\Account-Manager.ps1','agy-auth\Verify-WindowState.ps1','agy-auth\Verify-Deployment.ps1')) {
     $arguments = @('-NoLogo','-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot $script))

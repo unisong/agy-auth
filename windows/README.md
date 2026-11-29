@@ -1,13 +1,15 @@
 # Windows 中文账号管理
 
-此目录保存本 fork 的中文 WPF 桌面账号管理器，以及无控制台启动器的源码。Go CLI 版本保持 `0.5.3`；没有修改官方 Antigravity 客户端，也不额外发布 npm 包或 Release。
+此目录保存本 fork 的中文 WPF 桌面账号管理器（原生编译宿主 `AgyAuthManager.cs` + `ui/*.xaml`），以及无控制台启动器的源码。Go CLI 版本保持 `0.5.3`；没有修改官方 Antigravity 客户端，也不额外发布 npm 包或 Release。
 
 ## 功能
 
-- 显示当前本机凭据、订阅 / Cloud 模式、项目和地区；添加、保存、删除配置、切换账号与生成单账号快捷方式。
-- 高 DPI 清晰字体、分组操作按钮和窗口大小 / 位置 / 最大化状态记忆。
-- 一键入口使用 GUI 子系统启动器，PowerShell 后台运行，避免额外的 Windows Terminal 窗口。
-- 更新结果窗口根据脚本退出码结束等待；常驻后代继承日志管道不会让“执行中”永久卡住。
+- 显示当前本机凭据、订阅 / Cloud 模式、项目和地区；支持按模式筛选（全部 / 订阅 / Cloud）、右键快捷菜单、添加、保存、改别名、删除配置、切换账号与生成单账号快捷方式。
+- 原生编译的 `.NET Framework 4.8` WPF 宿主（`bin/AgyAuthManager.exe`），不再驻留 PowerShell 与启动器进程；使用软件渲染与空闲/托盘工作集裁剪显著降低内存占用，并支持单实例唤醒。
+- 专属多分辨率应用图标（`ui/assets/agy-auth.ico`）与高对比度托盘图标（`ui/assets/agy-auth-tray.ico`），注册独立 `AppUserModelID`，消除任务栏 PowerShell 图标。
+- 支持可选的 **关闭时缩小到系统托盘**（主界面右上角开关与托盘右键菜单双向同步，持久化于 `settings.json` 的 `minimizeToTray`）；托盘支持单击恢复窗口、右键一键切换账号、切回上个账号与彻底退出。
+- 高 DPI 清晰字体、DWM 沉浸式标题栏、异步后台操作不阻塞界面，以及窗口大小 / 位置 / 最大化状态记忆。
+- 一键入口使用 GUI 子系统启动器，避免额外的 Windows Terminal 窗口；更新结果窗口根据脚本退出码结束等待，常驻后代继承日志管道不会让“执行中”永久卡住。
 
 ## 从源码安装
 
@@ -21,7 +23,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\Setup.ps1 `
   -DesktopBinary 'C:\path\to\Antigravity.exe'
 ```
 
-若 Go 不在 PATH，可追加 `-GoBinary 'C:\path\to\go.exe'`。Setup 在本机编译 CLI 和启动器、执行假凭据隔离验收、建立仅当前 Windows 用户和 SYSTEM 可访问的 `private/`，并生成 `windows/agy-auth/Account Manager.lnk` 与 `Update Tool.lnk`。已有 `settings.json` 不覆盖。后续直接双击快捷方式，可复制到桌面；旧 `.cmd` 入口也保留兼容，但可能短暂闪过命令行窗口。
+若 Go 不在 PATH，可追加 `-GoBinary 'C:\path\to\go.exe'`。Setup 在本机编译 Go CLI、原生 WPF 管理器和带专属图标的启动器，执行假凭据隔离验收，建立仅当前 Windows 用户和 SYSTEM 可访问的 `private/`，并生成 `windows/agy-auth/Account Manager.lnk` 与 `Update Tool.lnk`。已有 `settings.json` 不覆盖。后续直接双击快捷方式，可复制到桌面；旧 `.cmd` 入口也保留兼容，但可能短暂闪过命令行窗口。
 
 关闭账号管理器后可重新运行 Setup 构建源码更新。首次 Setup 是手动命令；日常启动和更新走无控制台入口。
 
@@ -39,13 +41,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\Setup.ps1 `
 
 ## 文件与更新
 
-- `agy-auth/ui/`、PowerShell 脚本、`launcher/*.cs` 是可共享源码。
-- `agy-auth/settings.json` 是本机路径配置，可参考 [模板](agy-auth/settings.example.json)。
+- `agy-auth/AgyAuthManager.cs`、`agy-auth/Build-Manager.ps1`、`agy-auth/ui/`、PowerShell 脚本、`launcher/*.cs` 是可共享源码与图标资源。
+- `agy-auth/settings.json` 是本机路径与托盘偏好配置，可参考 [模板](agy-auth/settings.example.json)。
 - `agy-auth/private/` 是本机账号库和临时授权工作区；不要分享或上传。
 - `agy-auth/ui-state.json` 是窗口布局，删除后恢复默认大小。自检使用临时布局文件。
-- 编译产物、快捷方式、日志、截图、配置和账号文件都被本目录的 `.gitignore` 排除。
+- 编译产物、快捷方式、日志、自检截图、配置和账号文件都被本目录的 `.gitignore` 排除。
 
-“更新工具”仅快进 `unisong/agy-auth` 的 `main`，遇到本地源码改动则停止，校验后重新构建 Go 程序。GUI 源码也随 Git 更新；**C# 启动器修改后，关闭已有窗口并重新运行 Setup**。源码更新不迁移已有账号库，不改 `.gemini` 的个人汉化配置。
+“更新工具”仅快进 `unisong/agy-auth` 的 `main`，遇到本地源码改动则停止，校验后重新构建 Go 程序。GUI 源码也随 Git 更新；**C# 管理器或启动器修改后，关闭已有窗口并重新运行 Setup**。源码更新不迁移已有账号库，不改 `.gemini` 的个人汉化配置。
 
 更新入口需要 PATH 中可用的 `go.exe`（或既有部署的 `agy-auth/toolchain/go/bin/go.exe`）。Setup 的 `-GoBinary` 参数只适用于本次构建，不修改系统 PATH。
 
@@ -59,6 +61,6 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\Setup.ps1 `
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\Verify.ps1
 ```
 
-该命令验证模拟账号 UI（包括删除取消/确认）、窗口状态、文件后端假凭据切换及删除、无控制台启动，以及继承输出管道的后台进程继续存活时结果窗口是否正确完成。删除测试验证同邮箱配置隔离和当前凭据保留。不会发起真实 OAuth、删除或切换真实账号、远程更新。测试图片和结果文件不进入 Git。
+该命令先构建原生管理器与启动器，再验证模拟账号 UI（包括模式筛选、改别名、删除取消/确认、关闭缩至托盘与内存裁剪）、窗口状态、文件后端假凭据切换及删除、无控制台启动，以及继承输出管道的后台进程继续存活时结果窗口是否正确完成。删除测试验证同邮箱配置隔离和当前凭据保留。不会发起真实 OAuth、删除或切换真实账号、远程更新。测试图片和结果文件不进入 Git。
 
 另运行仓库标准 `go run ./cmd/harness verify --profile full`。上游已有部分测试依赖 Unix 权限、macOS 路径与终端颜色；Windows 上可能失败，不能把针对 GUI 的验证通过表述为整个上游套件通过。

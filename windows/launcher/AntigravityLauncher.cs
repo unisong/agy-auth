@@ -57,6 +57,21 @@ internal static class AntigravityLauncher
                     else throw new ArgumentException("不支持的启动参数：" + args[i]);
                 }
             }
+            if (mode == "manager")
+            {
+                string nativeManager = Path.Combine(root, @"agy-auth\bin\AgyAuthManager.exe");
+                if (File.Exists(nativeManager))
+                {
+                    // UseShellExecute=true detaches from redirected stdout/stderr pipes so callers never hang waiting for EOF.
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = nativeManager,
+                        WorkingDirectory = Path.GetDirectoryName(Path.GetDirectoryName(nativeManager)),
+                        UseShellExecute = true
+                    });
+                    return 0;
+                }
+            }
             string fullPath = Path.Combine(root, script);
             if (!File.Exists(fullPath)) throw new FileNotFoundException("找不到所需脚本。", fullPath);
             var info = new ProcessStartInfo
@@ -145,6 +160,7 @@ internal static class AntigravityLauncher
             MinimumSize = new Size(600, 360);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(245, 247, 251);
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 1, RowCount = 4 };
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
