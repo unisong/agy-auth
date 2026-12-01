@@ -45,6 +45,7 @@ if ($isSplitDeploy) {
     Write-Host "正在同步 Windows 界面、图标与脚本到部署目录：$deployAgy"
     $agyFiles = @(
         'AgyAuthManager.cs',
+        'CloudCredits.cs',
         'Build-Manager.ps1',
         'Account-Manager.ps1',
         'Common.ps1',

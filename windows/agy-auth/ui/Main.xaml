@@ -90,6 +90,14 @@
             <TextBlock x:Name="CurrentEmail" Text="正在读取账号配置…" FontSize="18.5" FontWeight="SemiBold" Foreground="#0F172A"
                        Margin="0,4,0,4" TextTrimming="CharacterEllipsis"/>
             <TextBlock x:Name="CurrentProject" Style="{StaticResource Muted}" Text="读取本机凭据状态"/>
+            <!-- Lightweight Inline Cloud Credit Bar (Visible only for Cloud profiles) -->
+            <StackPanel x:Name="CurrentCreditStrip" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,8,0,0" Visibility="Collapsed">
+              <Border x:Name="CurrentCreditTrack" Width="96" Height="6" CornerRadius="3" Background="#E2E8F0" Margin="0,0,9,0" VerticalAlignment="Center" ClipToBounds="True">
+                <Border x:Name="CurrentCreditFill" Width="0" HorizontalAlignment="Left" CornerRadius="3" Background="#10B981"/>
+              </Border>
+              <TextBlock x:Name="CurrentCreditText" FontSize="12" FontWeight="SemiBold" Foreground="#047857" VerticalAlignment="Center"/>
+              <Button x:Name="CurrentCreditOpenButton" Content="赠金明细 ▸" Style="{StaticResource MiniLinkButton}" Padding="8,2" MinHeight="22" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
           </StackPanel>
 
           <!-- Active Mode Pill -->
@@ -203,10 +211,26 @@
                   </StackPanel>
                 </Border>
 
-                <!-- Col 2: Cloud Project / Region -->
+                <!-- Col 2: Cloud Project / Region + Clickable Inline Credit Entry -->
                 <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="{Binding Project}">
                   <TextBlock Text="{Binding Project}" FontSize="13" Foreground="#334155" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock Text="{Binding Region}" FontSize="11.5" Foreground="#64748B" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,0,0">
+                    <TextBlock Text="{Binding Region}" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <Button Style="{StaticResource CreditPillButton}"
+                            Background="{Binding CreditBadgeBackground}"
+                            BorderBrush="{Binding CreditBadgeBorder}"
+                            Foreground="{Binding CreditBadgeForeground}"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Center"
+                            Visibility="{Binding CreditBadgeVisibility}"
+                            Tag="{Binding}"
+                            ToolTip="点击直接查看赠金余额、历史消耗与云端账单详情">
+                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding CreditBadgeText}" VerticalAlignment="Center"/>
+                        <TextBlock Text="›" FontSize="12.5" FontWeight="Bold" Margin="4,-1,0,0" Opacity="0.82" VerticalAlignment="Center"/>
+                      </StackPanel>
+                    </Button>
+                  </StackPanel>
                 </StackPanel>
 
                 <!-- Col 3: Status Pill -->
@@ -243,6 +267,8 @@
 
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
         <Button x:Name="EditAliasButton" Content="修改别名" IsEnabled="False" Margin="0,0,8,0"/>
+        <Button x:Name="CreditsButton" Content="赠金与消耗" Style="{StaticResource AccentButton}" IsEnabled="False" Margin="0,0,8,0"
+                ToolTip="查看所选 Cloud 账号的赠金余额、历史消耗趋势与云端账单同步"/>
         <Button x:Name="ShortcutButton" Content="生成一键入口" IsEnabled="False" Margin="0,0,10,0"/>
         <Border Width="1" Height="20" Background="#DCE4F0" Margin="0,0,10,0" VerticalAlignment="Center"/>
         <Button x:Name="RemoveButton" Content="删除配置" Style="{StaticResource DangerButton}" IsEnabled="False"

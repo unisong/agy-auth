@@ -3,6 +3,7 @@ $fw = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319'
 $compiler = Join-Path $fw 'csc.exe'
 $wpf = Join-Path $fw 'WPF'
 $src = Join-Path $PSScriptRoot 'AgyAuthManager.cs'
+$creditsSrc = Join-Path $PSScriptRoot 'CloudCredits.cs'
 $icon = Join-Path $PSScriptRoot 'ui\assets\agy-auth.ico'
 $manifest = Join-Path $PSScriptRoot 'ui\assets\AgyAuthManager.manifest'
 $binDir = Join-Path $PSScriptRoot 'bin'
@@ -29,6 +30,7 @@ $argsList = @(
 if (Test-Path -LiteralPath $icon -PathType Leaf) { $argsList += ('/win32icon:' + $icon) }
 if (Test-Path -LiteralPath $manifest -PathType Leaf) { $argsList += ('/win32manifest:' + $manifest) }
 $argsList += $src
+if (Test-Path -LiteralPath $creditsSrc -PathType Leaf) { $argsList += $creditsSrc }
 
 & $compiler @argsList
 if ($LASTEXITCODE -ne 0) { throw 'AgyAuthManager build failed.' }

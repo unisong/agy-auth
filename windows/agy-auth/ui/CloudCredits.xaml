@@ -1,0 +1,334 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Cloud 赠金余额与历史消耗"
+        Width="920" Height="720" MinWidth="840" MinHeight="620"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Window.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="Theme.xaml"/>
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
+  </Window.Resources>
+
+  <Grid Margin="24,18,24,18">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="246"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <!-- Row 0: Dashboard Header -->
+    <Grid Grid.Row="0" Margin="0,0,0,14">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+
+      <StackPanel VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock x:Name="ProfileTitle" Text="Cloud 账号" FontSize="20" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center"/>
+          <Border x:Name="SyncSourceBadge" Background="#EFF6FF" CornerRadius="6" Padding="8,3" Margin="10,0,0,0" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Ellipse x:Name="SyncSourceDot" Width="6" Height="6" Fill="#2563EB" Margin="0,0,6,0" VerticalAlignment="Center"/>
+              <TextBlock x:Name="SyncSourceText" Text="本地校准账本" FontSize="11.5" FontWeight="SemiBold" Foreground="#1D4ED8"/>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+        <TextBlock x:Name="ProfileMeta" Text="项目读取中…" FontSize="12" Foreground="#64748B" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+      </StackPanel>
+
+      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="CreditSettingsButton" Content="额度设置" Margin="0,0,8,0"/>
+        <Button x:Name="AddRecordButton" Content="＋ 校准 / 记一笔" Style="{StaticResource AccentButton}" Margin="0,0,8,0"/>
+        <Button x:Name="SyncCloudButton" Content="↻ 同步云端账单" Style="{StaticResource PrimaryButton}" Padding="16,8"/>
+      </StackPanel>
+    </Grid>
+
+    <!-- Row 1: Risk / Overage Alert Banner -->
+    <Border x:Name="OverageBanner" Grid.Row="1" Background="#FFFBEB" BorderBrush="#FCD34D" BorderThickness="1"
+            CornerRadius="10" Padding="14,10" Margin="0,0,0,14" Visibility="Collapsed">
+      <TextBlock x:Name="OverageBannerText" FontSize="12.5" FontWeight="SemiBold" Foreground="#92400E" TextWrapping="Wrap"/>
+    </Border>
+
+    <!-- Row 2: 4 Financial KPI Cards -->
+    <Grid Grid.Row="2" Margin="0,0,0,14">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="1.15*"/>
+        <ColumnDefinition Width="12"/>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="12"/>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="12"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+
+      <!-- KPI 1: Remaining Credit -->
+      <Border Grid.Column="0" Background="#FFFFFF" BorderBrush="#DBE4F3" BorderThickness="1" CornerRadius="12" Padding="16,14">
+        <StackPanel>
+          <Grid>
+            <TextBlock Text="剩余赠金余额" FontSize="12" Foreground="#64748B" VerticalAlignment="Center"/>
+            <Border x:Name="KpiRemainBadge" Background="#ECFDF5" CornerRadius="5" Padding="6,1" HorizontalAlignment="Right">
+              <TextBlock x:Name="KpiRemainPct" Text="100%" FontSize="11" FontWeight="Bold" Foreground="#047857"/>
+            </Border>
+          </Grid>
+          <TextBlock x:Name="KpiRemaining" Text="$300.00" FontSize="23" FontWeight="Bold" Foreground="#047857" Margin="0,6,0,8"/>
+          <Border x:Name="KpiProgressTrack" Height="6" CornerRadius="3" Background="#E2E8F0" ClipToBounds="True" Margin="0,0,0,7">
+            <Border x:Name="KpiProgressFill" Width="0" HorizontalAlignment="Left" CornerRadius="3" Background="#10B981"/>
+          </Border>
+          <TextBlock x:Name="KpiExpiryMeta" Text="总额 $300.00 · 未设到期日" FontSize="11.5" Foreground="#64748B" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Border>
+
+      <!-- KPI 2: Total Consumed -->
+      <Border Grid.Column="2" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="16,14">
+        <StackPanel>
+          <TextBlock Text="累计已消耗" FontSize="12" Foreground="#64748B"/>
+          <TextBlock x:Name="KpiUsed" Text="$0.00" FontSize="22" FontWeight="Bold" Foreground="#0F172A" Margin="0,6,0,10"/>
+          <TextBlock x:Name="KpiUsedMeta" Text="预警线 80% · 无自费超额" FontSize="11.5" Foreground="#64748B" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Border>
+
+      <!-- KPI 3: Recent 7-Day Burn -->
+      <Border Grid.Column="4" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="16,14">
+        <StackPanel>
+          <TextBlock Text="近 7 日消耗" FontSize="12" Foreground="#64748B"/>
+          <TextBlock x:Name="KpiRecent7d" Text="$0.00" FontSize="22" FontWeight="Bold" Foreground="#0F172A" Margin="0,6,0,10"/>
+          <TextBlock x:Name="KpiBurnMeta" Text="日均 $0.00 · 暂无消耗记录" FontSize="11.5" Foreground="#64748B" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Border>
+
+      <!-- KPI 4: Cloud Billing & Budgets -->
+      <Border Grid.Column="6" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="16,14">
+        <StackPanel>
+          <TextBlock Text="云端结算与预算" FontSize="12" Foreground="#64748B"/>
+          <TextBlock x:Name="KpiCloudStatus" Text="待同步" FontSize="15.5" FontWeight="SemiBold" Foreground="#1E293B" Margin="0,9,0,10" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="KpiCloudMeta" Text="点击右上角同步云端账单" FontSize="11.5" Foreground="#64748B" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Border>
+    </Grid>
+
+    <!-- Row 3: Daily Spend Chart + Service Breakdown / Console Links -->
+    <Grid Grid.Row="3" Margin="0,0,0,14">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="1.62*"/>
+        <ColumnDefinition Width="14"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+
+      <!-- Left: 14-Day Daily Consumption Vector Bar Chart -->
+      <Border Grid.Column="0" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="16,14">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+          </Grid.RowDefinitions>
+          <Grid Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock Text="近 14 日历史消耗趋势" FontSize="14" FontWeight="SemiBold" Foreground="#0F172A"/>
+            <TextBlock x:Name="ChartRangeText" Text="单位：USD" FontSize="11.5" Foreground="#64748B" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+          </Grid>
+
+          <Grid Grid.Row="1">
+            <ItemsControl x:Name="DailyChart">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <UniformGrid Rows="1"/>
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Grid Margin="2,0" ToolTip="{Binding Tooltip}">
+                    <Grid.RowDefinitions>
+                      <RowDefinition Height="*"/>
+                      <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" VerticalAlignment="Bottom" HorizontalAlignment="Center">
+                      <TextBlock Text="{Binding ValueLabel}" FontSize="10" Foreground="#475569" HorizontalAlignment="Center" Margin="0,0,0,3"/>
+                      <Border Width="16" Height="{Binding BarHeight}" CornerRadius="4,4,2,2" Background="{Binding BarBrush}" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock Grid.Row="1" Text="{Binding DateLabel}" FontSize="10" Foreground="#64748B" HorizontalAlignment="Center" Margin="0,6,0,0"/>
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <StackPanel x:Name="ChartEmptyState" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed">
+              <TextBlock Text="暂无每日消耗趋势数据" FontSize="13.5" FontWeight="SemiBold" Foreground="#475569" HorizontalAlignment="Center"/>
+              <TextBlock Text="可点击“同步云端账单”拉取 BigQuery 每日记录，或点击“校准 / 记一笔”记录当前消费。"
+                         Style="{StaticResource Muted}" TextAlignment="Center" Margin="0,5,0,0" MaxWidth="340"/>
+            </StackPanel>
+          </Grid>
+        </Grid>
+      </Border>
+
+      <!-- Right: Service Breakdown / BigQuery Setup Guide + Console Deep Links -->
+      <Border Grid.Column="2" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="16,14">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <TextBlock Grid.Row="0" Text="服务分布与控制台直达" FontSize="14" FontWeight="SemiBold" Foreground="#0F172A" Margin="0,0,0,8"/>
+
+          <Grid Grid.Row="1">
+            <!-- BigQuery Services List -->
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <ItemsControl x:Name="ServicesList" Visibility="Collapsed">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Grid Margin="0,0,4,7">
+                      <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                      </Grid.RowDefinitions>
+                      <Grid Grid.Row="0" Margin="0,0,0,3">
+                        <TextBlock Text="{Binding Service}" FontSize="12" Foreground="#334155" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+                        <TextBlock Text="{Binding AmountLabel}" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A" HorizontalAlignment="Right"/>
+                      </Grid>
+                      <Border Grid.Row="1" Height="5" CornerRadius="2.5" Background="#EEF2F7" ClipToBounds="True">
+                        <Border Width="{Binding BarWidth}" HorizontalAlignment="Left" CornerRadius="2.5" Background="#3B82F6"/>
+                      </Border>
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+
+            <!-- Guide when BigQuery Export is not enabled yet -->
+            <Border x:Name="SyncGuidePanel" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="9" Padding="11,9" VerticalAlignment="Top">
+              <StackPanel>
+                <TextBlock x:Name="BigQueryStatusTitle" Text="自动拉取官方每日消耗" FontSize="12" FontWeight="SemiBold" Foreground="#1E293B"/>
+                <TextBlock x:Name="BigQueryStatusDetail"
+                           Text="Google Cloud 免费试用赠金余额需在控制台查看；开启免费的 BigQuery 账单导出后，本工具可直接复用已有登录自动同步每日消耗。"
+                           FontSize="11.5" Foreground="#64748B" LineHeight="17" TextWrapping="Wrap" Margin="0,4,0,0"/>
+              </StackPanel>
+            </Border>
+          </Grid>
+
+          <!-- Console Quick Links (2x2 Grid) -->
+          <UniformGrid Grid.Row="2" Columns="2" Margin="0,8,0,0">
+            <Button x:Name="OpenCreditsUrlBtn" Content="赠金余额页 ↗" Style="{StaticResource MiniLinkButton}" Margin="0,0,6,6"/>
+            <Button x:Name="OpenReportsUrlBtn" Content="费用报表 ↗" Style="{StaticResource MiniLinkButton}" Margin="0,0,0,6"/>
+            <Button x:Name="OpenBudgetsUrlBtn" Content="预算告警 ↗" Style="{StaticResource MiniLinkButton}" Margin="0,0,6,0"/>
+            <Button x:Name="OpenExportUrlBtn" Content="BigQuery 导出 ↗" Style="{StaticResource MiniLinkButton}"/>
+          </UniformGrid>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- Row 4: Historical Consumption Timeline -->
+    <Border Grid.Row="4" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="16,11,16,8">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <TextBlock Text="历史消耗明细" FontSize="14" FontWeight="SemiBold" Foreground="#0F172A"/>
+            <Border Background="#EAEFF6" CornerRadius="9" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
+              <TextBlock x:Name="HistoryCount" Text="0 条" FontSize="11" FontWeight="SemiBold" Foreground="#475569"/>
+            </Border>
+          </StackPanel>
+          <TextBlock Text="按日期倒序展示 BigQuery 官方账单与本地校准记录" FontSize="11.5" Foreground="#64748B" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+        </Grid>
+
+        <Border Grid.Row="1" Background="#F8FAFC" BorderBrush="#EEF2F7" BorderThickness="0,1,0,1" Padding="16,7">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="96"/>
+              <ColumnDefinition Width="94"/>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="120"/>
+              <ColumnDefinition Width="126"/>
+              <ColumnDefinition Width="58"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="日期" FontSize="11.5" FontWeight="SemiBold" Foreground="#64748B"/>
+            <TextBlock Grid.Column="1" Text="来源" FontSize="11.5" FontWeight="SemiBold" Foreground="#64748B"/>
+            <TextBlock Grid.Column="2" Text="说明 / 备注" FontSize="11.5" FontWeight="SemiBold" Foreground="#64748B"/>
+            <TextBlock Grid.Column="3" Text="消耗金额" FontSize="11.5" FontWeight="SemiBold" Foreground="#64748B" HorizontalAlignment="Right"/>
+            <TextBlock Grid.Column="4" Text="余额 / 净自费" FontSize="11.5" FontWeight="SemiBold" Foreground="#64748B" HorizontalAlignment="Right"/>
+            <TextBlock Grid.Column="5" Text="操作" FontSize="11.5" FontWeight="SemiBold" Foreground="#64748B" HorizontalAlignment="Right"/>
+          </Grid>
+        </Border>
+
+        <ListBox x:Name="HistoryList"
+                 Grid.Row="2"
+                 BorderThickness="0"
+                 Background="Transparent"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                 VirtualizingPanel.IsVirtualizing="True"
+                 VirtualizingPanel.VirtualizationMode="Recycling">
+          <ListBox.ItemContainerStyle>
+            <Style TargetType="ListBoxItem">
+              <Setter Property="Padding" Value="0"/>
+              <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+              <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+              <Setter Property="Template">
+                <Setter.Value>
+                  <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="RowBg" Background="#FFFFFF" BorderBrush="#F1F5F9" BorderThickness="0,0,0,1" Padding="16,9">
+                      <ContentPresenter/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True">
+                        <Setter TargetName="RowBg" Property="Background" Value="#F8FAFF"/>
+                      </Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Setter.Value>
+              </Setter>
+            </Style>
+          </ListBox.ItemContainerStyle>
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="96"/>
+                  <ColumnDefinition Width="94"/>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="120"/>
+                  <ColumnDefinition Width="126"/>
+                  <ColumnDefinition Width="58"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="{Binding Date}" FontSize="12.5" Foreground="#334155" VerticalAlignment="Center"/>
+                <Border Grid.Column="1" Background="{Binding SourceBg}" CornerRadius="5" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding SourceLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding SourceFg}"/>
+                </Border>
+                <TextBlock Grid.Column="2" Text="{Binding Note}" FontSize="12.5" Foreground="#475569" VerticalAlignment="Center" Margin="0,0,10,0" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Grid.Column="3" Text="{Binding SpendLabel}" FontSize="12.5" FontWeight="SemiBold" Foreground="#0F172A" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="4" Text="{Binding DetailLabel}" FontSize="12" Foreground="{Binding DetailFg}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                <Button Grid.Column="5" Content="删除" Tag="{Binding RecordId}" Visibility="{Binding DeleteVisibility}"
+                        Background="Transparent" BorderThickness="0" Foreground="#DC2626" FontSize="11.5" Padding="4,2" MinHeight="22"
+                        HorizontalAlignment="Right" VerticalAlignment="Center" Cursor="Hand"/>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+
+        <StackPanel x:Name="HistoryEmptyState" Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed">
+          <TextBlock Text="暂无历史消耗记录" FontSize="13.5" FontWeight="SemiBold" Foreground="#475569" HorizontalAlignment="Center"/>
+          <TextBlock Text="添加一条“校准余额”或同步 BigQuery 账单后，消耗流水与日均趋势将展示于此。" Style="{StaticResource Muted}" Margin="0,4,0,0"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- Row 5: Footer Bar -->
+    <Grid Grid.Row="5" Margin="0,12,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <TextBlock x:Name="DashboardStatusText" Text="赠金与本地校准记录仅保存在本机受限目录 private/，不会上传或进入源码仓库。"
+                 FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      <Button Grid.Column="1" Content="关闭" IsCancel="True" MinWidth="84"/>
+    </Grid>
+  </Grid>
+</Window>

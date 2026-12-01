@@ -244,11 +244,24 @@ namespace AgyAuthManager
         public static readonly SolidColorBrush VioletInk = Freeze("#6D28D9");
         public static readonly SolidColorBrush VioletAccent = Freeze("#7C3AED");
         public static readonly SolidColorBrush SlateSoft = Freeze("#F1F5F9");
+        public static readonly SolidColorBrush SlateBorder = Freeze("#CBD5E1");
         public static readonly SolidColorBrush SlateInk = Freeze("#475569");
         public static readonly SolidColorBrush SlateAccent = Freeze("#94A3B8");
         public static readonly SolidColorBrush EmeraldSoft = Freeze("#ECFDF5");
+        public static readonly SolidColorBrush EmeraldBorder = Freeze("#A7F3D0");
         public static readonly SolidColorBrush EmeraldInk = Freeze("#047857");
         public static readonly SolidColorBrush EmeraldDot = Freeze("#10B981");
+        public static readonly SolidColorBrush AmberSoft = Freeze("#FFFBEB");
+        public static readonly SolidColorBrush AmberBorder = Freeze("#FCD34D");
+        public static readonly SolidColorBrush AmberInk = Freeze("#B45309");
+        public static readonly SolidColorBrush AmberBar = Freeze("#F59E0B");
+        public static readonly SolidColorBrush RedSoft = Freeze("#FEF2F2");
+        public static readonly SolidColorBrush RedBorder = Freeze("#FCA5A5");
+        public static readonly SolidColorBrush RedInk = Freeze("#DC2626");
+        public static readonly SolidColorBrush RedBar = Freeze("#EF4444");
+        public static readonly SolidColorBrush BarNormal = Freeze("#3B82F6");
+        public static readonly SolidColorBrush BarToday = Freeze("#2563EB");
+        public static readonly SolidColorBrush BarEmpty = Freeze("#E2E8F0");
         public static readonly SolidColorBrush StatusDefaultBg = Freeze("#EAEFF6");
         public static readonly SolidColorBrush StatusDefaultFg = Freeze("#475569");
         public static readonly SolidColorBrush StatusOkBg = Freeze("#ECFDF5");
@@ -282,8 +295,13 @@ namespace AgyAuthManager
         public string Status { get; set; }
         public Brush StatusBackground { get; set; }
         public Visibility StatusVisibility { get; set; }
+        public string CreditBadgeText { get; set; }
+        public Brush CreditBadgeBackground { get; set; }
+        public Brush CreditBadgeBorder { get; set; }
+        public Brush CreditBadgeForeground { get; set; }
+        public Visibility CreditBadgeVisibility { get; set; }
 
-        internal static AccountRowViewModel FromAccount(AccountInfo acc)
+        internal static AccountRowViewModel FromAccount(AccountInfo acc, CloudCreditSummary creditSummary = null)
         {
             bool cloud = acc.IsCloud;
             bool hasAlias = !string.IsNullOrWhiteSpace(acc.Alias);
@@ -311,7 +329,12 @@ namespace AgyAuthManager
                 Region = cloud ? (acc.Region ?? "global") : "按账号权益使用",
                 Status = acc.Active ? "当前生效" : "",
                 StatusBackground = acc.Active ? Palette.EmeraldSoft : Brushes.Transparent,
-                StatusVisibility = acc.Active ? Visibility.Visible : Visibility.Collapsed
+                StatusVisibility = acc.Active ? Visibility.Visible : Visibility.Collapsed,
+                CreditBadgeText = creditSummary != null ? creditSummary.RowBadgeText : "",
+                CreditBadgeBackground = creditSummary != null ? creditSummary.RowBadgeBg : Brushes.Transparent,
+                CreditBadgeBorder = creditSummary != null ? creditSummary.RowBadgeBorder : Brushes.Transparent,
+                CreditBadgeForeground = creditSummary != null ? creditSummary.RowBadgeFg : Brushes.Transparent,
+                CreditBadgeVisibility = creditSummary != null ? creditSummary.RowBadgeVisibility : Visibility.Collapsed
             };
         }
     }
@@ -560,6 +583,29 @@ namespace AgyAuthManager
         public void SaveCurrentCliLogin()
         {
             InvokeAuthJson(new[] { "add", "--target=cli" });
+        }
+
+        public CloudBillingSnapshot FetchCloudBilling(string profileId, string bqSpec, int days)
+        {
+            var args = new List<string> { "billing", "--days", days.ToString() };
+            string spec = (bqSpec ?? "").Trim();
+            if (!string.IsNullOrEmpty(spec))
+            {
+                int dots = spec.Count(ch => ch == '.');
+                if (dots >= 2 || spec.IndexOf("gcp_billing_export", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    args.Add("--table");
+                    args.Add(spec);
+                }
+                else
+                {
+                    args.Add("--dataset");
+                    args.Add(spec);
+                }
+            }
+            args.Add(profileId);
+            var data = InvokeAuthJson(args);
+            return CloudCreditsStore.ParseCliBillingReport(data);
         }
 
         public void StartOfficialDesktop()
@@ -871,6 +917,7 @@ namespace AgyAuthManager
     internal sealed class ManagerApp
     {
         private readonly AuthService _auth;
+        private readonly CloudCreditsStore _creditsStore;
         private readonly bool _selfTest;
 
         private Window _mainWindow;
@@ -888,6 +935,8 @@ namespace AgyAuthManager
         private Button _shortcutBtn;
         private Button _removeBtn;
         private Button _editAliasBtn;
+        private Button _creditsBtn;
+        private Button _currentCreditOpenBtn;
         private Button[] _allButtons;
 
         private TrayController _tray;
@@ -902,11 +951,15 @@ namespace AgyAuthManager
         private IntPtr _hBigIcon = IntPtr.Zero;
         private IntPtr _hSmallIcon = IntPtr.Zero;
         private DispatcherTimer _statusResetTimer;
+        private DispatcherTimer _cloudAutoSyncTimer;
+        private bool _cloudAutoSyncRunning;
+        private readonly HashSet<string> _warnedAccountIds = new HashSet<string>(StringComparer.Ordinal);
 
         public ManagerApp(AuthService auth, bool selfTest)
         {
             _auth = auth;
             _selfTest = selfTest;
+            _creditsStore = new CloudCreditsStore(auth.DeploymentRoot, selfTest);
             LoadWindowIcons();
         }
 
@@ -938,6 +991,8 @@ namespace AgyAuthManager
 
         public void CleanupNativeResources()
         {
+            if (_cloudAutoSyncTimer != null) { _cloudAutoSyncTimer.Stop(); _cloudAutoSyncTimer = null; }
+            if (_statusResetTimer != null) { _statusResetTimer.Stop(); _statusResetTimer = null; }
             if (_tray != null) { _tray.Dispose(); _tray = null; }
             if (_hBigIcon != IntPtr.Zero) { Native.DestroyIcon(_hBigIcon); _hBigIcon = IntPtr.Zero; }
             if (_hSmallIcon != IntPtr.Zero) { Native.DestroyIcon(_hSmallIcon); _hSmallIcon = IntPtr.Zero; }
@@ -996,7 +1051,9 @@ namespace AgyAuthManager
             _shortcutBtn = (Button)_mainWindow.FindName("ShortcutButton");
             _removeBtn = (Button)_mainWindow.FindName("RemoveButton");
             _editAliasBtn = (Button)_mainWindow.FindName("EditAliasButton");
-            _allButtons = new[] { _switchBtn, _previousBtn, _addBtn, _saveBtn, _refreshBtn, _shortcutBtn, _removeBtn, _editAliasBtn };
+            _creditsBtn = (Button)_mainWindow.FindName("CreditsButton");
+            _currentCreditOpenBtn = _mainWindow.FindName("CurrentCreditOpenButton") as Button;
+            _allButtons = new[] { _switchBtn, _previousBtn, _addBtn, _saveBtn, _refreshBtn, _shortcutBtn, _removeBtn, _editAliasBtn, _creditsBtn };
 
             _minimizeToggle.IsChecked = _auth.MinimizeToTray;
             _minimizeToggle.Checked += delegate { OnMinimizeToggleChanged(true); };
@@ -1010,6 +1067,7 @@ namespace AgyAuthManager
             _accountList.PreviewMouseRightButtonDown += OnAccountListRightClick;
             _accountList.ContextMenuOpening += OnAccountListContextMenuOpening;
             _accountList.ContextMenu = BuildRowContextMenu();
+            _accountList.AddHandler(Button.ClickEvent, new RoutedEventHandler(OnAccountListButtonClick));
 
             _switchBtn.Click += async delegate { await SwitchSelectedAsync(); };
             _previousBtn.Click += async delegate { await SwitchPreviousAsync(); };
@@ -1019,6 +1077,29 @@ namespace AgyAuthManager
             _shortcutBtn.Click += async delegate { await CreateShortcutAsync(); };
             _removeBtn.Click += async delegate { await RemoveSelectedFlowAsync(); };
             _editAliasBtn.Click += delegate { EditSelectedAliasFlow(); };
+            _creditsBtn.Click += delegate { OpenSelectedCloudCredits(); };
+            if (_currentCreditOpenBtn != null)
+            {
+                _currentCreditOpenBtn.Click += delegate
+                {
+                    if (_latestData.Current != null && _latestData.Current.IsCloud)
+                        OpenCloudCreditsForAccount(_latestData.Current);
+                };
+            }
+            var creditStripPanel = _mainWindow.FindName("CurrentCreditStrip") as FrameworkElement;
+            if (creditStripPanel != null)
+            {
+                creditStripPanel.Cursor = Cursors.Hand;
+                creditStripPanel.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+                {
+                    if (e.Handled || _busy) return;
+                    if (_latestData.Current != null && _latestData.Current.IsCloud)
+                    {
+                        e.Handled = true;
+                        OpenCloudCreditsForAccount(_latestData.Current);
+                    }
+                };
+            }
 
             _tray = new TrayController(_mainWindow, _auth.TrayIconPath, _auth.AppIconPath, RestoreFromTray, BuildTrayContextMenu);
 
@@ -1133,6 +1214,38 @@ namespace AgyAuthManager
 
         #region Context Menus (Row & System Tray)
 
+        private static Button FindVisualChildButton(DependencyObject root)
+        {
+            if (root == null) return null;
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                var btn = child as Button;
+                if (btn != null && btn.Tag is AccountRowViewModel) return btn;
+                var nested = FindVisualChildButton(child);
+                if (nested != null) return nested;
+            }
+            return null;
+        }
+
+        private void OnAccountListButtonClick(object sender, RoutedEventArgs e)
+        {
+            if (_busy) return;
+            var dep = e.OriginalSource as DependencyObject;
+            Button btn = dep as Button;
+            while (btn == null && dep != null)
+            {
+                dep = VisualTreeHelper.GetParent(dep);
+                btn = dep as Button;
+            }
+            var row = btn != null ? btn.Tag as AccountRowViewModel : null;
+            if (row == null || row.Account == null || !row.Account.IsCloud) return;
+            e.Handled = true;
+            _accountList.SelectedItem = row;
+            OpenCloudCreditsForAccount(row.Account);
+        }
+
         private void OnAccountListRightClick(object sender, MouseButtonEventArgs e)
         {
             var dep = e.OriginalSource as DependencyObject;
@@ -1158,6 +1271,13 @@ namespace AgyAuthManager
             var switchItem = new MenuItem { Header = "切换并启动此账号", FontWeight = FontWeights.SemiBold };
             switchItem.Click += async delegate { await SwitchSelectedAsync(); };
             menu.Items.Add(switchItem);
+
+            if (row.Account.IsCloud)
+            {
+                var creditsItem = new MenuItem { Header = "查看赠金余额与历史消耗…" };
+                creditsItem.Click += delegate { OpenCloudCreditsForAccount(row.Account); };
+                menu.Items.Add(creditsItem);
+            }
 
             var aliasItem = new MenuItem { Header = "修改别名", IsEnabled = row.Account.Stored };
             aliasItem.Click += delegate { EditSelectedAliasFlow(); };
@@ -1299,6 +1419,7 @@ namespace AgyAuthManager
             _shortcutBtn.IsEnabled = !_busy && selected != null;
             _removeBtn.IsEnabled = !_busy && selected != null && selected.Account.Stored;
             _editAliasBtn.IsEnabled = _removeBtn.IsEnabled;
+            _creditsBtn.IsEnabled = !_busy && selected != null && selected.Account.IsCloud;
             _previousBtn.IsEnabled = !_busy;
             _addBtn.IsEnabled = !_busy;
             _saveBtn.IsEnabled = !_busy;
@@ -1329,7 +1450,7 @@ namespace AgyAuthManager
             if (_activeFilter == "gcp") filtered = filtered.Where(a => a.IsCloud);
             else if (_activeFilter == "consumer") filtered = filtered.Where(a => !a.IsCloud);
 
-            var rows = filtered.Select(AccountRowViewModel.FromAccount).ToList();
+            var rows = filtered.Select(a => AccountRowViewModel.FromAccount(a, a.IsCloud ? CloudCreditSummary.Compute(_creditsStore.Get(a.Id), a) : null)).ToList();
             _accountList.ItemsSource = rows;
 
             var match = rows.FirstOrDefault(r => !string.IsNullOrEmpty(selectedId) && string.Equals(r.Account.Id, selectedId, StringComparison.Ordinal))
@@ -1379,6 +1500,9 @@ namespace AgyAuthManager
             var onlineDot = (Border)_mainWindow.FindName("CurrentOnlineDot");
             var aliasBadge = (Border)_mainWindow.FindName("CurrentAliasBadge");
             var aliasText = (TextBlock)_mainWindow.FindName("CurrentAliasText");
+            var creditStrip = _mainWindow.FindName("CurrentCreditStrip") as UIElement;
+            var creditFill = _mainWindow.FindName("CurrentCreditFill") as Border;
+            var creditText = _mainWindow.FindName("CurrentCreditText") as TextBlock;
 
             if (current == null)
             {
@@ -1394,6 +1518,7 @@ namespace AgyAuthManager
                 avatarText.Foreground = Palette.SlateInk;
                 onlineDot.Background = Palette.SlateAccent;
                 aliasBadge.Visibility = Visibility.Collapsed;
+                if (creditStrip != null) creditStrip.Visibility = Visibility.Collapsed;
                 return;
             }
 
@@ -1411,6 +1536,41 @@ namespace AgyAuthManager
             avatarText.Foreground = cloud ? Palette.BlueInk : Palette.VioletInk;
             avatarText.Text = !string.IsNullOrWhiteSpace(current.Email) ? current.Email.Substring(0, 1).ToUpperInvariant() : "A";
             onlineDot.Background = Palette.EmeraldDot;
+
+            if (creditStrip != null && creditFill != null && creditText != null)
+            {
+                if (cloud)
+                {
+                    creditStrip.Visibility = Visibility.Visible;
+                    var sum = CloudCreditSummary.Compute(_creditsStore.Get(current.Id), current);
+                    if (!sum.IsConfigured)
+                    {
+                        creditFill.Width = 0;
+                        creditFill.Background = Palette.SlateAccent;
+                        creditText.Text = "赠金额度待配置 · 可点击查看或同步云端账单";
+                        creditText.Foreground = Palette.SlateInk;
+                    }
+                    else
+                    {
+                        creditFill.Width = Math.Round(96.0 * (sum.RemainingPercent / 100.0), 1);
+                        creditFill.Background = sum.RiskLevel == 2 ? Palette.RedBar : (sum.RiskLevel == 1 ? Palette.AmberBar : Palette.EmeraldDot);
+                        creditText.Foreground = sum.RiskLevel == 2 ? Palette.RedInk : (sum.RiskLevel == 1 ? Palette.AmberInk : Palette.EmeraldInk);
+                        if (sum.NetOverage > 0.005)
+                            creditText.Text = string.Format("⚠ 已超额自费 {0} · 赠金余额 {1}",
+                                CloudCreditSummary.FormatMoney(sum.NetOverage, sum.Currency),
+                                CloudCreditSummary.FormatMoney(sum.Remaining, sum.Currency));
+                        else
+                            creditText.Text = string.Format("赠金余 {0} / {1} ({2:0}%)",
+                                CloudCreditSummary.FormatMoney(sum.Remaining, sum.Currency),
+                                CloudCreditSummary.FormatMoney(sum.TotalGrant, sum.Currency),
+                                sum.RemainingPercent);
+                    }
+                }
+                else
+                {
+                    creditStrip.Visibility = Visibility.Collapsed;
+                }
+            }
 
             if (!string.IsNullOrWhiteSpace(current.Alias))
             {
@@ -1437,6 +1597,12 @@ namespace AgyAuthManager
                 return;
             }
             string mode = _latestData.Current.IsCloud ? "Cloud 按量计费" : "Google 订阅";
+            if (_latestData.Current.IsCloud)
+            {
+                var csum = CloudCreditSummary.Compute(_creditsStore.Get(_latestData.Current.Id), _latestData.Current);
+                if (csum.IsConfigured)
+                    mode = "Cloud · 余 " + CloudCreditSummary.FormatMoney(csum.Remaining, csum.Currency);
+            }
             string name = !string.IsNullOrWhiteSpace(_latestData.Current.Alias)
                 ? (_latestData.Current.Alias + " · " + _latestData.Current.Email)
                 : _latestData.Current.Email;
@@ -1732,6 +1898,96 @@ namespace AgyAuthManager
             }
         }
 
+        private void OpenSelectedCloudCredits()
+        {
+            var row = _accountList.SelectedItem as AccountRowViewModel;
+            if (row == null || !row.Account.IsCloud || _busy) return;
+            OpenCloudCreditsForAccount(row.Account);
+        }
+
+        private void OpenCloudCreditsForAccount(AccountInfo account)
+        {
+            if (account == null || !account.IsCloud || _busy) return;
+            var dlg = CloudCreditsUi.BuildDashboardWindow(account, _mainWindow, LoadWindow, _auth, _creditsStore, _selfTest, delegate
+            {
+                ApplyListFilter();
+                UpdateCurrentCard(_latestData.Current);
+                UpdateTrayTooltip();
+            });
+            dlg.ShowDialog();
+        }
+
+        private async Task AutoSyncCloudAccountsAsync(bool staleOnly)
+        {
+            if (_selfTest || _cloudAutoSyncRunning || _forceExit) return;
+            var targets = _latestData.Accounts
+                .Where(a => a.Stored && a.IsCloud)
+                .Where(a =>
+                {
+                    var c = _creditsStore.Get(a.Id);
+                    if (!c.Configured || !c.AutoSync) return false;
+                    return !staleOnly || CloudCreditsStore.IsSyncStale(c.LastSync, TimeSpan.FromMinutes(15));
+                })
+                .ToList();
+            if (targets.Count == 0) return;
+
+            _cloudAutoSyncRunning = true;
+            bool anyUpdated = false;
+            try
+            {
+                foreach (var acc in targets)
+                {
+                    if (_forceExit) break;
+                    var cfg = _creditsStore.Get(acc.Id);
+                    string bqSpec = cfg.BigQuerySpec;
+                    CloudBillingSnapshot snap = null;
+                    try
+                    {
+                        snap = await Task.Run(() => _auth.FetchCloudBilling(acc.Id, bqSpec, 30));
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+                    if (_forceExit || snap == null) break;
+
+                    // Re-read latest config in case user edited settings while sync was in-flight
+                    cfg = _creditsStore.Get(acc.Id);
+                    cfg.LastSync = snap;
+                    if (!string.IsNullOrWhiteSpace(snap.Currency) && string.IsNullOrWhiteSpace(cfg.Currency))
+                        cfg.Currency = snap.Currency;
+                    _creditsStore.Set(acc.Id, cfg);
+                    anyUpdated = true;
+
+                    var sum = CloudCreditSummary.Compute(cfg, acc);
+                    if (sum.IsConfigured && sum.RiskLevel >= 1 && !_warnedAccountIds.Contains(acc.Id))
+                    {
+                        _warnedAccountIds.Add(acc.Id);
+                        if (_tray != null && _tray.IsActive)
+                        {
+                            string label = !string.IsNullOrWhiteSpace(acc.Alias) ? acc.Alias : acc.Email;
+                            string msg = sum.NetOverage > 0.005
+                                ? string.Format("{0} 已产生净自费 {1}，请立即核对并避免继续超额。", label, CloudCreditSummary.FormatMoney(sum.NetOverage, sum.Currency))
+                                : string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0} 赠金剩余 {1}（已用 {2:0.0}%），请注意控制用量。", label, CloudCreditSummary.FormatMoney(sum.Remaining, sum.Currency), sum.UsedPercent);
+                            _tray.ShowBalloon("Cloud 赠金余额预警", msg);
+                        }
+                    }
+                }
+
+                if (anyUpdated && _mainWindow != null && !_forceExit)
+                {
+                    ApplyListFilter();
+                    UpdateCurrentCard(_latestData.Current);
+                    UpdateTrayTooltip();
+                }
+            }
+            finally
+            {
+                _cloudAutoSyncRunning = false;
+                if (anyUpdated && !_forceExit) Native.TrimMemory(_isHiddenToTray);
+            }
+        }
+
         private void EditSelectedAliasFlow()
         {
             var row = _accountList.SelectedItem as AccountRowViewModel;
@@ -1834,6 +2090,22 @@ namespace AgyAuthManager
                 var idleTrim = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
                 idleTrim.Tick += delegate { idleTrim.Stop(); Native.TrimMemory(true); };
                 idleTrim.Start();
+
+                // Background Cloud billing auto-sync (delayed startup check + hourly refresh)
+                var startupSync = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
+                startupSync.Tick += delegate
+                {
+                    startupSync.Stop();
+                    var _ = AutoSyncCloudAccountsAsync(staleOnly: true);
+                };
+                startupSync.Start();
+
+                _cloudAutoSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(60) };
+                _cloudAutoSyncTimer.Tick += delegate
+                {
+                    var _ = AutoSyncCloudAccountsAsync(staleOnly: false);
+                };
+                _cloudAutoSyncTimer.Start();
             };
 
             try
@@ -1856,6 +2128,56 @@ namespace AgyAuthManager
             var cloudAcc = new AccountInfo { Id = "preview-cloud", Stored = true, Active = true, Email = "writer@example.com", Alias = "cloud-credit", AuthMethod = "gcp", ProjectId = "example-project", Region = "global" };
             var proAcc = new AccountInfo { Id = "preview-pro", Stored = true, Active = false, Email = "studio@example.com", Alias = "pro-main", AuthMethod = "consumer", ProjectId = "", Region = "" };
             _auth.TestGetAccounts = () => new AccountListData { Accounts = new List<AccountInfo> { cloudAcc, proAcc }, Current = cloudAcc };
+
+            // Seed in-memory synthetic Cloud credit & BigQuery daily history for preview & verification (never touches disk)
+            DateTime today = DateTime.Now.Date;
+            var demoDaily = new List<DailySpendPoint>();
+            double[] sampleAmounts = new[] { 2.4, 3.1, 1.8, 4.5, 5.2, 2.9, 6.4, 3.7, 2.1, 4.8, 3.5, 2.6, 1.4, 1.1 };
+            for (int i = 0; i < sampleAmounts.Length; i++)
+            {
+                demoDaily.Add(new DailySpendPoint
+                {
+                    Date = today.AddDays(-(13 - i)).ToString("yyyy-MM-dd"),
+                    GrossCost = sampleAmounts[i],
+                    CreditUsed = sampleAmounts[i],
+                    NetCost = 0.0
+                });
+            }
+            _creditsStore.Set(cloudAcc.Id, new CloudCreditConfig
+            {
+                Currency = "USD",
+                TotalGrant = 300.0,
+                BaselineUsed = 0.0,
+                WarningPercent = 80,
+                ExpiresAt = today.AddDays(76).ToString("yyyy-MM-dd"),
+                Configured = true,
+                LastSync = new CloudBillingSnapshot
+                {
+                    UpdatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
+                    BillingEnabled = true,
+                    BillingAccountId = "012345-6789AB-CDEF01",
+                    BillingAccountName = "Free Trial Credit",
+                    BillingOpen = true,
+                    Currency = "USD",
+                    BillingStatus = "ok",
+                    BudgetsStatus = "ok",
+                    Budgets = new List<BillingBudgetItem> { new BillingBudgetItem { Name = "Credit Guard", Amount = 300, Currency = "USD", Thresholds = new List<double> { 50, 80, 100 } } },
+                    BqStatus = "ok",
+                    BqTable = "example-project.billing_export.gcp_billing_export_v1_012345",
+                    BqFirstDate = today.AddDays(-13).ToString("yyyy-MM-dd"),
+                    BqLastDate = today.ToString("yyyy-MM-dd"),
+                    BqGrossCost = 45.50,
+                    BqCreditsUsed = 45.50,
+                    BqNetCost = 0.0,
+                    Daily = demoDaily,
+                    Services = new List<ServiceSpendItem>
+                    {
+                        new ServiceSpendItem { Service = "Vertex AI", GrossCost = 41.20, CreditUsed = 41.20, NetCost = 0.0 },
+                        new ServiceSpendItem { Service = "Gemini API / Cloud Code", GrossCost = 3.80, CreditUsed = 3.80, NetCost = 0.0 },
+                        new ServiceSpendItem { Service = "Cloud Storage", GrossCost = 0.50, CreditUsed = 0.50, NetCost = 0.0 }
+                    }
+                }
+            });
 
             Action<Window> showOffscreen = w =>
             {
@@ -1892,7 +2214,7 @@ namespace AgyAuthManager
 
             try
             {
-                if (_accountList == null || _allButtons.Length != 8 || _minimizeToggle == null)
+                if (_accountList == null || _allButtons.Length != 9 || _minimizeToggle == null || _creditsBtn == null)
                     throw new InvalidOperationException("界面组件检查失败。");
 
                 showOffscreen(_mainWindow);
@@ -1930,6 +2252,84 @@ namespace AgyAuthManager
                 _filterAll.IsChecked = true;
                 if (_accountList.Items.Count != 2) throw new InvalidOperationException("全部模式筛选检查失败。");
 
+                // Verify Cloud Credits button disables for subscription account and enables for Cloud account
+                if (_creditsBtn.IsEnabled) throw new InvalidOperationException("选中订阅账号时不应启用赠金与消耗按钮。");
+
+                // Verify direct click on inline CreditPillButton opens dashboard even while another row is selected
+                _accountList.UpdateLayout();
+                var cloudItemContainer = _accountList.ItemContainerGenerator.ContainerFromIndex(0) as DependencyObject;
+                Button rowCreditBtn = FindVisualChildButton(cloudItemContainer);
+                if (rowCreditBtn == null || !(rowCreditBtn.Tag is AccountRowViewModel))
+                    throw new InvalidOperationException("未找到账号行内嵌的可点击赠金余额入口按钮。");
+                bool pillOpenedDashboard = false;
+                var pt = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
+                pt.Tick += delegate
+                {
+                    pt.Stop();
+                    var dlg = _mainWindow.OwnedWindows.Count > 0 ? _mainWindow.OwnedWindows[0] : null;
+                    if (dlg != null)
+                    {
+                        pillOpenedDashboard = dlg.FindName("KpiRemaining") != null;
+                        dlg.Close();
+                    }
+                };
+                pt.Start();
+                rowCreditBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                pt.Stop();
+                if (!pillOpenedDashboard || _accountList.SelectedIndex != 0)
+                    throw new InvalidOperationException("点击行内赠金余额入口未直接打开详情窗口。");
+
+                if (!_creditsBtn.IsEnabled) throw new InvalidOperationException("选中 Cloud 账号时未启用赠金与消耗按钮。");
+                var creditsPreview = CloudCreditsUi.BuildDashboardWindow(cloudAcc, _mainWindow, LoadWindow, _auth, _creditsStore, true, null);
+                try
+                {
+                    showOffscreen(creditsPreview);
+                    exportPreview(creditsPreview, "ui-check-CloudCredits.png", 1.5);
+                }
+                finally { creditsPreview.Close(); }
+
+                foreach (var creditDlg in new[] { "CloudCreditSettings", "CloudCreditRecord" })
+                {
+                    var cp = LoadWindow(creditDlg);
+                    try
+                    {
+                        if (creditDlg == "CloudCreditSettings")
+                        {
+                            var chk = cp.FindName("AutoSyncCheck") as CheckBox;
+                            if (chk == null) throw new InvalidOperationException("缺少自动同步复选框。");
+                            chk.IsChecked = true;
+                        }
+                        showOffscreen(cp);
+                        exportPreview(cp, "ui-check-" + creditDlg + ".png", 1.5);
+                    }
+                    finally { cp.Close(); }
+                }
+
+                // Verify AutoSync default & staleness detection
+                if (!new CloudCreditConfig().AutoSync)
+                    throw new InvalidOperationException("自动同步默认开关应为开启。");
+                if (!CloudCreditsStore.IsSyncStale(null, TimeSpan.FromMinutes(15)) ||
+                    CloudCreditsStore.IsSyncStale(new CloudBillingSnapshot { UpdatedAt = DateTimeOffset.UtcNow.ToString("O") }, TimeSpan.FromMinutes(15)) ||
+                    !CloudCreditsStore.IsSyncStale(new CloudBillingSnapshot { UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-20).ToString("O") }, TimeSpan.FromMinutes(15)))
+                    throw new InvalidOperationException("云端同步过期检测逻辑失败。");
+
+                // Verify local calibration math & warning threshold transition (warning -> critical)
+                var localCfg = new CloudCreditConfig
+                {
+                    Currency = "USD",
+                    TotalGrant = 300.0,
+                    WarningPercent = 80,
+                    Configured = true,
+                    Records = new List<CreditLedgerRecord>
+                    {
+                        new CreditLedgerRecord { Id = "r1", Date = today.AddDays(-2).ToString("yyyy-MM-dd"), Kind = "balance", Amount = 260.0 },
+                        new CreditLedgerRecord { Id = "r2", Date = today.AddDays(-1).ToString("yyyy-MM-dd"), Kind = "balance", Amount = 50.0 }
+                    }
+                };
+                var warnSum = CloudCreditSummary.Compute(localCfg, cloudAcc, today);
+                if (Math.Abs(warnSum.UsedTotal - 250.0) > 0.01 || Math.Abs(warnSum.Remaining - 50.0) > 0.01 || Math.Abs(warnSum.Recent7dSpend - 210.0) > 0.01 || warnSum.RiskLevel != 1)
+                    throw new InvalidOperationException("本地赠金余额校准与预警阈值计算失败。");
+
                 // Preview RemoveProfile dialog
                 var removePreview = CreateRemoveProfileDialog(cloudAcc);
                 try { showOffscreen(removePreview); exportPreview(removePreview, "ui-check-RemoveProfile.png", 1.5); }
@@ -1937,7 +2337,7 @@ namespace AgyAuthManager
 
                 // Verify empty state
                 SetAccountList(new AccountListData());
-                if (_switchBtn.IsEnabled || _shortcutBtn.IsEnabled || _removeBtn.IsEnabled || _editAliasBtn.IsEnabled)
+                if (_switchBtn.IsEnabled || _shortcutBtn.IsEnabled || _removeBtn.IsEnabled || _editAliasBtn.IsEnabled || _creditsBtn.IsEnabled)
                     throw new InvalidOperationException("空列表仍可操作配置。");
                 exportPreview(_mainWindow, "ui-check-empty.png", 1.0);
 
@@ -2111,7 +2511,7 @@ namespace AgyAuthManager
                 _mainWindow.Close();
 
                 Console.WriteLine(string.Format(
-                    "GUI_COMPONENTS_OK; Host=NativeWPF; PerMonitorDpiAware=True; WindowDpi={0}; RenderDpi={1}; PreviewScales=100,150,200; FilterPills=OK; EmptyAndSelection=OK; DialogsAndValidation=OK; DeleteCancelAndConfirm=OK; EditAlias=OK; CloseToTray=OK; ActiveWS={2}MB; ActivePriv={3}MB; TrayWS={4}MB",
+                    "GUI_COMPONENTS_OK; Host=NativeWPF; PerMonitorDpiAware=True; WindowDpi={0}; RenderDpi={1}; PreviewScales=100,150,200; FilterPills=OK; CloudCredits=OK; EmptyAndSelection=OK; DialogsAndValidation=OK; DeleteCancelAndConfirm=OK; EditAlias=OK; CloseToTray=OK; ActiveWS={2}MB; ActivePriv={3}MB; TrayWS={4}MB",
                     dpi, renderDpi, activeWsMb, activePrivMb, trayWsMb));
                 return 0;
             }

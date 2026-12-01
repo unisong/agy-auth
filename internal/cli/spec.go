@@ -209,6 +209,23 @@ var commandSpecs = []CommandSpec{
 		Examples: []string{"agy-auth usage", "agy-auth usage work", "agy-auth usage --all", "agy-auth usage --json"},
 	},
 	{
+		Name:     "billing",
+		Group:    "Account management",
+		Synopsis: "billing [query] [--dataset <ds>] [--table <tbl>] [--days <n>]",
+		Summary:  "Show Google Cloud billing status and BigQuery credit spend",
+		Usage:    []string{"agy-auth billing [<query>] [--project <id>] [--dataset <dataset>] [--table <table_id>] [--days <n>]"},
+		Description: "Query read-only Google Cloud Billing info, configured budgets, and BigQuery\n" +
+			"billing export credit/cost history for a GCP (Pay As You Go) account using\n" +
+			"its stored OAuth credential.",
+		Options: []OptionSpec{
+			{Flag: "--project <id>", Description: "Override Google Cloud project ID"},
+			{Flag: "--dataset <ds>", Description: "BigQuery billing export dataset (dataset or project.dataset)"},
+			{Flag: "--table <tbl>", Description: "BigQuery billing export table (dataset.table or project.dataset.table)"},
+			{Flag: "--days <n>", Description: "Days of daily billing history to return (default 30, max 365)"},
+		},
+		Examples: []string{"agy-auth billing cloud-work --json", "agy-auth billing work --dataset billing_export --days 30"},
+	},
+	{
 		Name:     "import",
 		Group:    "Import and export",
 		Synopsis: "import <path> | --purge",

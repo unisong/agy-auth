@@ -29,6 +29,7 @@ type App struct {
 	Usage            usage.Provider
 	UsageFull        usage.FullProvider
 	UsageGroups      usage.GroupsProvider
+	Billing          usage.BillingProvider
 	UpdateURL        string
 	UpdateReleaseURL string
 	Now              func() time.Time
@@ -80,6 +81,7 @@ func New() (*App, error) {
 		Usage:            usage.NewCache(usageClient),
 		UsageFull:        usage.NewFullCache(usageClient),
 		UsageGroups:      usageClient,
+		Billing:          usageClient,
 		UpdateURL:        updateURL,
 		UpdateReleaseURL: updateReleaseURL,
 		Now:              time.Now,
@@ -155,6 +157,8 @@ func (a *App) Run(args []string) int {
 		return a.cmdConfig(rest)
 	case "usage":
 		return a.cmdUsage(rest)
+	case "billing":
+		return a.cmdBilling(rest)
 	default:
 		return a.usageTop("unknown command %q", command)
 	}
