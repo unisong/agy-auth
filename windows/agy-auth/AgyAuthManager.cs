@@ -479,7 +479,7 @@ namespace AgyAuthManager
             {
                 var outTask = proc.StandardOutput.ReadToEndAsync();
                 var errTask = proc.StandardError.ReadToEndAsync();
-                if (!proc.WaitForExit(60000))
+                if (!proc.WaitForExit(70000))
                 {
                     try { proc.Kill(); } catch { }
                     throw new TimeoutException("操作超时。若刚才正在切号，请刷新列表并核对客户端状态。");
@@ -1953,9 +1953,9 @@ namespace AgyAuthManager
 
                     // Re-read latest config in case user edited settings while sync was in-flight
                     cfg = _creditsStore.Get(acc.Id);
-                    cfg.LastSync = snap;
-                    if (!string.IsNullOrWhiteSpace(snap.Currency) && string.IsNullOrWhiteSpace(cfg.Currency))
-                        cfg.Currency = snap.Currency;
+                    cfg.LastSync = CloudCreditsStore.MergeSync(cfg.LastSync, snap);
+                    if (cfg.LastSync != null && !string.IsNullOrWhiteSpace(cfg.LastSync.Currency) && string.IsNullOrWhiteSpace(cfg.Currency))
+                        cfg.Currency = cfg.LastSync.Currency;
                     _creditsStore.Set(acc.Id, cfg);
                     anyUpdated = true;
 
@@ -2329,6 +2329,64 @@ namespace AgyAuthManager
                 var warnSum = CloudCreditSummary.Compute(localCfg, cloudAcc, today);
                 if (Math.Abs(warnSum.UsedTotal - 250.0) > 0.01 || Math.Abs(warnSum.Remaining - 50.0) > 0.01 || Math.Abs(warnSum.Recent7dSpend - 210.0) > 0.01 || warnSum.RiskLevel != 1)
                     throw new InvalidOperationException("本地赠金余额校准与预警阈值计算失败。");
+
+                // Verify MergeSync preserves previous good BigQuery data when transient network error occurs
+                var prevGood = _creditsStore.Get(cloudAcc.Id).LastSync;
+                var failedFresh = new CloudBillingSnapshot
+                {
+                    UpdatedAt = DateTimeOffset.UtcNow.ToString("O"),
+                    BillingStatus = "error",
+                    BillingMessage = "quota network failure",
+                    BqStatus = "error",
+                    BqMessage = "quota network failure"
+                };
+                var mergedKeep = CloudCreditsStore.MergeSync(prevGood, failedFresh);
+                if (mergedKeep.BqStatus != "ok" || Math.Abs(mergedKeep.BqCreditsUsed - 45.50) > 0.01 ||
+                    mergedKeep.Budgets.Count != 1 || string.IsNullOrWhiteSpace(mergedKeep.LastError))
+                    throw new InvalidOperationException("瞬态同步失败未保留上次有效的 BigQuery 与预算数据。");
+
+                // Verify post-BigQuery balance calibration bridges export lag without double-counting and auto-expires once BigQuery catches up
+                string yesterdayStr = today.AddDays(-1).ToString("yyyy-MM-dd");
+                string todayStr = today.ToString("yyyy-MM-dd");
+                var handoffCfg = new CloudCreditConfig
+                {
+                    Currency = "JPY",
+                    TotalGrant = 50000.0,
+                    BaselineUsed = 0.0,
+                    WarningPercent = 80,
+                    Configured = true,
+                    Records = new List<CreditLedgerRecord>
+                    {
+                        new CreditLedgerRecord { Id = "h1", Date = todayStr, Kind = "balance", Amount = 37500.0 }
+                    },
+                    LastSync = new CloudBillingSnapshot
+                    {
+                        UpdatedAt = DateTimeOffset.UtcNow.ToString("O"),
+                        BillingStatus = "ok",
+                        BqStatus = "ok",
+                        BqFirstDate = today.AddDays(-10).ToString("yyyy-MM-dd"),
+                        BqLastDate = yesterdayStr,
+                        BqGrossCost = 10000.0,
+                        BqCreditsUsed = 10000.0,
+                        Daily = new List<DailySpendPoint>
+                        {
+                            new DailySpendPoint { Date = yesterdayStr, GrossCost = 500.0, CreditUsed = 500.0 }
+                        }
+                    }
+                };
+                var pendingSum = CloudCreditSummary.Compute(handoffCfg, cloudAcc, today);
+                if (Math.Abs(pendingSum.UsedTotal - 12500.0) > 0.02 || Math.Abs(pendingSum.Remaining - 37500.0) > 0.02 ||
+                    Math.Abs(pendingSum.Recent7dSpend - 3000.0) > 0.05)
+                    throw new InvalidOperationException("BigQuery 延迟期实时校准差额桥接计算失败。");
+
+                // Simulate BigQuery catching up with today's export: pending gap must auto-expire to 0 (no double-counting!)
+                handoffCfg.LastSync.BqLastDate = todayStr;
+                handoffCfg.LastSync.BqGrossCost = 12500.0;
+                handoffCfg.LastSync.BqCreditsUsed = 12500.0;
+                handoffCfg.LastSync.Daily.Add(new DailySpendPoint { Date = todayStr, GrossCost = 2500.0, CreditUsed = 2500.0 });
+                var caughtUpSum = CloudCreditSummary.Compute(handoffCfg, cloudAcc, today);
+                if (Math.Abs(caughtUpSum.UsedTotal - 12500.0) > 0.02 || Math.Abs(caughtUpSum.Remaining - 37500.0) > 0.02)
+                    throw new InvalidOperationException("BigQuery 追平当日账单后发生重复累计。");
 
                 // Preview RemoveProfile dialog
                 var removePreview = CreateRemoveProfileDialog(cloudAcc);

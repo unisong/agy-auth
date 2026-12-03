@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fikrilal/agy-auth/internal/agy"
@@ -26,6 +28,7 @@ const (
 	maxBillingDays          = 365
 	maxBillingQueryBytes    = "1000000000"
 	maxDiscoveredDatasets   = 12
+	billingHTTPTimeout      = 25 * time.Second
 )
 
 var (
@@ -184,14 +187,44 @@ func (c *Client) FetchBillingWithEndpoints(ctx context.Context, token *agy.Token
 			report.BillingMessage = "该项目尚未关联有效的 Google Cloud 结算账号。"
 		} else {
 			report.BillingStatus = "ok"
-			c.populateBillingAccountAndBudgets(ctx, billingBase, budgetsBase, projectID, billingID, accessToken, &report)
 		}
 	} else {
 		report.BillingStatus, report.BillingMessage = classifyGCPError(status, apiMsg, "Cloud Billing API")
 	}
 
-	// 2. BigQuery Cloud Billing Export (auto-discover or use user-configured dataset/table)
-	c.populateBigQuerySpend(ctx, bqBase, projectID, report.BillingAccountID, opts, days, accessToken, &report)
+	// 2. Fetch Billing Account metadata, Budgets, and BigQuery spend concurrently
+	var wg sync.WaitGroup
+	var acctName, acctCurrency, budgetsStatus string
+	var acctOpen bool
+	var budgetsList []BillingBudget
+	var bqResult BigQuerySpend
+
+	if report.BillingStatus == "ok" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			acctName, acctOpen, acctCurrency, budgetsStatus, budgetsList = c.fetchBillingAccountAndBudgets(ctx, billingBase, budgetsBase, projectID, report.BillingAccountID, accessToken)
+		}()
+	}
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		bqResult = c.fetchBigQuerySpend(ctx, bqBase, projectID, report.BillingAccountID, opts, days, accessToken)
+	}()
+
+	wg.Wait()
+
+	if report.BillingStatus == "ok" {
+		report.BillingAccountName = acctName
+		report.BillingOpen = acctOpen
+		report.Currency = acctCurrency
+		report.BudgetsStatus = budgetsStatus
+		if budgetsList != nil {
+			report.Budgets = budgetsList
+		}
+	}
+	report.BigQuery = bqResult
 	if report.Currency == "" && report.BigQuery.Currency != "" {
 		report.Currency = report.BigQuery.Currency
 	}
@@ -199,93 +232,117 @@ func (c *Client) FetchBillingWithEndpoints(ctx context.Context, token *agy.Token
 	return report, nil
 }
 
-func (c *Client) populateBillingAccountAndBudgets(ctx context.Context, billingBase, budgetsBase, projectID, billingID, accessToken string, report *BillingReport) {
-	var acct struct {
-		DisplayName  string `json:"displayName"`
-		Open         bool   `json:"open"`
-		CurrencyCode string `json:"currencyCode"`
-	}
-	status, _, err := c.gcpRequest(ctx, http.MethodGet, billingBase+"/billingAccounts/"+url.PathEscape(billingID), nil, accessToken, projectID, &acct)
-	if err == nil && status >= 200 && status <= 299 {
-		report.BillingAccountName = strings.TrimSpace(acct.DisplayName)
-		report.BillingOpen = acct.Open
-		report.Currency = strings.TrimSpace(acct.CurrencyCode)
-	}
+func (c *Client) fetchBillingAccountAndBudgets(ctx context.Context, billingBase, budgetsBase, projectID, billingID, accessToken string) (string, bool, string, string, []BillingBudget) {
+	var wg sync.WaitGroup
+	var acctName, acctCurrency, budgetsStatus string
+	var acctOpen bool
+	budgets := []BillingBudget{}
 
-	var budgetsResp struct {
-		Budgets []struct {
-			DisplayName string `json:"displayName"`
-			Amount      struct {
-				SpecifiedAmount *struct {
-					CurrencyCode string `json:"currencyCode"`
-					Units        string `json:"units"`
-					Nanos        int64  `json:"nanos"`
-				} `json:"specifiedAmount"`
-			} `json:"amount"`
-			ThresholdRules []struct {
-				ThresholdPercent float64 `json:"thresholdPercent"`
-			} `json:"thresholdRules"`
-		} `json:"budgets"`
-	}
-	bStatus, _, bErr := c.gcpRequest(ctx, http.MethodGet, budgetsBase+"/billingAccounts/"+url.PathEscape(billingID)+"/budgets", nil, accessToken, projectID, &budgetsResp)
-	if bErr != nil {
-		report.BudgetsStatus = "error"
-		return
-	}
-	if bStatus < 200 || bStatus > 299 {
-		report.BudgetsStatus, _ = classifyGCPError(bStatus, "", "Cloud Billing Budgets API")
-		return
-	}
-	report.BudgetsStatus = "ok"
-	for _, b := range budgetsResp.Budgets {
-		entry := BillingBudget{Name: strings.TrimSpace(b.DisplayName)}
-		if b.Amount.SpecifiedAmount != nil {
-			units, _ := strconv.ParseFloat(b.Amount.SpecifiedAmount.Units, 64)
-			entry.Amount = roundMoney(units + float64(b.Amount.SpecifiedAmount.Nanos)/1e9)
-			entry.Currency = strings.TrimSpace(b.Amount.SpecifiedAmount.CurrencyCode)
-			if report.Currency == "" && entry.Currency != "" {
-				report.Currency = entry.Currency
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		var acct struct {
+			DisplayName  string `json:"displayName"`
+			Open         bool   `json:"open"`
+			CurrencyCode string `json:"currencyCode"`
+		}
+		status, _, err := c.gcpRequest(ctx, http.MethodGet, billingBase+"/billingAccounts/"+url.PathEscape(billingID), nil, accessToken, projectID, &acct)
+		if err == nil && status >= 200 && status <= 299 {
+			acctName = strings.TrimSpace(acct.DisplayName)
+			acctOpen = acct.Open
+			acctCurrency = strings.TrimSpace(acct.CurrencyCode)
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		var budgetsResp struct {
+			Budgets []struct {
+				DisplayName string `json:"displayName"`
+				Amount      struct {
+					SpecifiedAmount *struct {
+						CurrencyCode string `json:"currencyCode"`
+						Units        string `json:"units"`
+						Nanos        int64  `json:"nanos"`
+					} `json:"specifiedAmount"`
+				} `json:"amount"`
+				ThresholdRules []struct {
+					ThresholdPercent float64 `json:"thresholdPercent"`
+				} `json:"thresholdRules"`
+			} `json:"budgets"`
+		}
+		bStatus, _, bErr := c.gcpRequest(ctx, http.MethodGet, budgetsBase+"/billingAccounts/"+url.PathEscape(billingID)+"/budgets", nil, accessToken, projectID, &budgetsResp)
+		if bErr != nil {
+			budgetsStatus = "error"
+			return
+		}
+		if bStatus < 200 || bStatus > 299 {
+			budgetsStatus, _ = classifyGCPError(bStatus, "", "Cloud Billing Budgets API")
+			return
+		}
+		budgetsStatus = "ok"
+		for _, b := range budgetsResp.Budgets {
+			entry := BillingBudget{Name: strings.TrimSpace(b.DisplayName)}
+			if b.Amount.SpecifiedAmount != nil {
+				units, _ := strconv.ParseFloat(b.Amount.SpecifiedAmount.Units, 64)
+				entry.Amount = roundMoney(units + float64(b.Amount.SpecifiedAmount.Nanos)/1e9)
+				entry.Currency = strings.TrimSpace(b.Amount.SpecifiedAmount.CurrencyCode)
+			}
+			for _, rule := range b.ThresholdRules {
+				if rule.ThresholdPercent > 0 {
+					entry.Thresholds = append(entry.Thresholds, math.Round(rule.ThresholdPercent*1000)/10)
+				}
+			}
+			sort.Float64s(entry.Thresholds)
+			budgets = append(budgets, entry)
+		}
+	}()
+
+	wg.Wait()
+	if acctCurrency == "" {
+		for _, b := range budgets {
+			if b.Currency != "" {
+				acctCurrency = b.Currency
+				break
 			}
 		}
-		for _, rule := range b.ThresholdRules {
-			if rule.ThresholdPercent > 0 {
-				entry.Thresholds = append(entry.Thresholds, math.Round(rule.ThresholdPercent*1000)/10)
-			}
-		}
-		sort.Float64s(entry.Thresholds)
-		report.Budgets = append(report.Budgets, entry)
 	}
+	return acctName, acctOpen, acctCurrency, budgetsStatus, budgets
 }
 
-func (c *Client) populateBigQuerySpend(ctx context.Context, bqBase, projectID, billingID string, opts BillingOptions, days int, accessToken string, report *BillingReport) {
+func (c *Client) fetchBigQuerySpend(ctx context.Context, bqBase, projectID, billingID string, opts BillingOptions, days int, accessToken string) BigQuerySpend {
+	res := BigQuerySpend{
+		Status:   "not_configured",
+		Daily:    []BillingDailySpend{},
+		Services: []BillingServiceSpend{},
+	}
 	bqProject, dataset, table, err := c.resolveBigQueryTable(ctx, bqBase, projectID, billingID, opts, accessToken)
 	if err != nil {
 		var gcpErr *gcpStatusErr
 		if errors.As(err, &gcpErr) {
-			report.BigQuery.Status = gcpErr.code
-			report.BigQuery.Message = gcpErr.message
+			res.Status = gcpErr.code
+			res.Message = gcpErr.message
 		} else {
-			report.BigQuery.Status = "error"
-			report.BigQuery.Message = err.Error()
+			res.Status = "error"
+			res.Message = err.Error()
 		}
-		return
+		return res
 	}
 	if table == "" {
 		if dataset != "" {
-			report.BigQuery.Status = "no_data"
-			report.BigQuery.Message = fmt.Sprintf("已连接 BigQuery 数据集 %s，等待 Google Cloud 首次创建并写入账单导出表（开启导出后通常需数小时）。", dataset)
-			return
+			res.Status = "no_data"
+			res.Message = fmt.Sprintf("已连接 BigQuery 数据集 %s，等待 Google Cloud 首次创建并写入账单导出表（开启导出后通常需数小时）。", dataset)
+			return res
 		}
-		report.BigQuery.Status = "not_configured"
-		report.BigQuery.Message = "未检测到 BigQuery 账单导出表（gcp_billing_export_v1_*）。开启后可自动同步每日官方赠金消耗。"
-		return
+		res.Status = "not_configured"
+		res.Message = "未检测到 BigQuery 账单导出表（gcp_billing_export_v1_*）。开启后可自动同步每日官方赠金消耗。"
+		return res
 	}
 
 	fqTable := fmt.Sprintf("%s.%s.%s", bqProject, dataset, table)
-	report.BigQuery.Table = fqTable
+	res.Table = fqTable
 	jobProject := projectID
 
-	// Query 1: Overall account & project totals
 	summarySQL := fmt.Sprintf(
 		"SELECT "+
 			"IFNULL(ANY_VALUE(currency), '') AS currency, "+
@@ -294,41 +351,11 @@ func (c *Client) populateBigQuerySpend(ctx context.Context, bqBase, projectID, b
 			"ROUND(IFNULL(SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)), 0), 4) AS net_cost, "+
 			"ROUND(IFNULL(SUM(IF(project.id = @project_id, cost, 0)), 0), 4) AS proj_gross, "+
 			"ROUND(IFNULL(ABS(SUM(IF(project.id = @project_id, IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0), 0))), 0), 4) AS proj_credits, "+
-			"IFNULL(FORMAT_DATE('%%Y-%%m-%%d', MIN(DATE(usage_start_time))), '') AS first_date, "+
-			"IFNULL(FORMAT_DATE('%%Y-%%m-%%d', MAX(DATE(usage_start_time))), '') AS last_date "+
+			"IFNULL(FORMAT_DATE('%%Y-%%m-%%d', COALESCE(MIN(IF(ABS(cost) > 0.0001 OR ABS(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)) > 0.0001, DATE(usage_start_time), NULL)), MIN(DATE(usage_start_time)))), '') AS first_date, "+
+			"IFNULL(FORMAT_DATE('%%Y-%%m-%%d', COALESCE(MAX(IF(ABS(cost) > 0.0001 OR ABS(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)) > 0.0001, DATE(usage_start_time), NULL)), MAX(DATE(usage_start_time)))), '') AS last_date "+
 			"FROM `%s`",
 		fqTable,
 	)
-	summaryRows, status, apiMsg, err := c.runBigQuery(ctx, bqBase, jobProject, summarySQL, []bqParam{
-		{Name: "project_id", Type: "STRING", Value: projectID},
-	}, accessToken)
-	if err != nil {
-		report.BigQuery.Status = "error"
-		report.BigQuery.Message = err.Error()
-		return
-	}
-	if status < 200 || status > 299 {
-		report.BigQuery.Status, report.BigQuery.Message = classifyGCPError(status, apiMsg, "BigQuery API")
-		return
-	}
-	if len(summaryRows) == 0 || (len(summaryRows[0]) >= 8 && summaryRows[0][6] == "" && summaryRows[0][7] == "") {
-		report.BigQuery.Status = "no_data"
-		report.BigQuery.Message = "已发现账单表，但尚无新消耗写入（BigQuery 仅记录开启导出后产生的新费用，首次写入通常需数小时至 24 小时）。"
-		return
-	}
-	row := summaryRows[0]
-	if len(row) >= 8 {
-		report.BigQuery.Currency = strings.TrimSpace(row[0])
-		report.BigQuery.GrossCost = roundMoney(parseBQFloat(row[1]))
-		report.BigQuery.CreditsUsed = roundMoney(parseBQFloat(row[2]))
-		report.BigQuery.NetCost = roundMoney(parseBQFloat(row[3]))
-		report.BigQuery.ProjectGrossCost = roundMoney(parseBQFloat(row[4]))
-		report.BigQuery.ProjectCreditsUsed = roundMoney(parseBQFloat(row[5]))
-		report.BigQuery.FirstDate = strings.TrimSpace(row[6])
-		report.BigQuery.LastDate = strings.TrimSpace(row[7])
-	}
-
-	// Query 2: Daily history (last N days)
 	dailySQL := fmt.Sprintf(
 		"SELECT "+
 			"FORMAT_DATE('%%Y-%%m-%%d', DATE(usage_start_time)) AS usage_date, "+
@@ -337,27 +364,11 @@ func (c *Client) populateBigQuerySpend(ctx context.Context, bqBase, projectID, b
 			"ROUND(IFNULL(SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)), 0), 4) AS net_cost "+
 			"FROM `%s` "+
 			"WHERE DATE(usage_start_time) >= DATE_SUB(CURRENT_DATE(), INTERVAL @days DAY) "+
-			"GROUP BY usage_date ORDER BY usage_date ASC",
+			"GROUP BY usage_date "+
+			"HAVING ABS(SUM(cost)) > 0.0001 OR ABS(SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0))) > 0.0001 "+
+			"ORDER BY usage_date ASC",
 		fqTable,
 	)
-	dailyRows, dStatus, _, dErr := c.runBigQuery(ctx, bqBase, jobProject, dailySQL, []bqParam{
-		{Name: "days", Type: "INT64", Value: strconv.Itoa(days)},
-	}, accessToken)
-	if dErr == nil && dStatus >= 200 && dStatus <= 299 {
-		for _, r := range dailyRows {
-			if len(r) < 4 || strings.TrimSpace(r[0]) == "" {
-				continue
-			}
-			report.BigQuery.Daily = append(report.BigQuery.Daily, BillingDailySpend{
-				Date:       strings.TrimSpace(r[0]),
-				GrossCost:  roundMoney(parseBQFloat(r[1])),
-				CreditUsed: roundMoney(parseBQFloat(r[2])),
-				NetCost:    roundMoney(parseBQFloat(r[3])),
-			})
-		}
-	}
-
-	// Query 3: Top services breakdown
 	svcSQL := fmt.Sprintf(
 		"SELECT "+
 			"IFNULL(service.description, 'Other') AS service_name, "+
@@ -365,25 +376,113 @@ func (c *Client) populateBigQuerySpend(ctx context.Context, bqBase, projectID, b
 			"ROUND(IFNULL(ABS(SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0))), 0), 4) AS credit_used, "+
 			"ROUND(IFNULL(SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)), 0), 4) AS net_cost "+
 			"FROM `%s` "+
-			"GROUP BY service_name ORDER BY gross_cost DESC LIMIT 8",
+			"GROUP BY service_name "+
+			"HAVING ABS(SUM(cost)) > 0.0001 OR ABS(SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0))) > 0.0001 "+
+			"ORDER BY gross_cost DESC LIMIT 8",
 		fqTable,
 	)
-	svcRows, sStatus, _, sErr := c.runBigQuery(ctx, bqBase, jobProject, svcSQL, nil, accessToken)
-	if sErr == nil && sStatus >= 200 && sStatus <= 299 {
-		for _, r := range svcRows {
+
+	var (
+		wg          sync.WaitGroup
+		summaryRows [][]string
+		sStatus     int
+		sMsg        string
+		sErr        error
+		dailyRows   [][]string
+		dStatus     int
+		dErr        error
+		svcRows     [][]string
+		vStatus     int
+		vErr        error
+	)
+
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		summaryRows, sStatus, sMsg, sErr = c.runBigQuery(ctx, bqBase, jobProject, summarySQL, []bqParam{
+			{Name: "project_id", Type: "STRING", Value: projectID},
+		}, accessToken)
+	}()
+	go func() {
+		defer wg.Done()
+		dailyRows, dStatus, _, dErr = c.runBigQuery(ctx, bqBase, jobProject, dailySQL, []bqParam{
+			{Name: "days", Type: "INT64", Value: strconv.Itoa(days)},
+		}, accessToken)
+	}()
+	go func() {
+		defer wg.Done()
+		svcRows, vStatus, _, vErr = c.runBigQuery(ctx, bqBase, jobProject, svcSQL, nil, accessToken)
+	}()
+	wg.Wait()
+
+	if sErr != nil {
+		res.Status = "error"
+		res.Message = sErr.Error()
+		return res
+	}
+	if sStatus < 200 || sStatus > 299 {
+		res.Status, res.Message = classifyGCPError(sStatus, sMsg, "BigQuery API")
+		return res
+	}
+	if len(summaryRows) == 0 || (len(summaryRows[0]) >= 8 && summaryRows[0][6] == "" && summaryRows[0][7] == "") {
+		res.Status = "no_data"
+		res.Message = "已发现账单表，但尚无新消耗写入（BigQuery 仅记录开启导出后产生的新费用，首次写入通常需数小时至 24 小时）。"
+		return res
+	}
+	row := summaryRows[0]
+	if len(row) >= 8 {
+		res.Currency = strings.TrimSpace(row[0])
+		res.GrossCost = roundMoney(parseBQFloat(row[1]))
+		res.CreditsUsed = roundMoney(parseBQFloat(row[2]))
+		res.NetCost = roundMoney(parseBQFloat(row[3]))
+		res.ProjectGrossCost = roundMoney(parseBQFloat(row[4]))
+		res.ProjectCreditsUsed = roundMoney(parseBQFloat(row[5]))
+		res.FirstDate = strings.TrimSpace(row[6])
+		res.LastDate = strings.TrimSpace(row[7])
+	}
+
+	if dErr == nil && dStatus >= 200 && dStatus <= 299 {
+		for _, r := range dailyRows {
 			if len(r) < 4 || strings.TrimSpace(r[0]) == "" {
 				continue
 			}
-			report.BigQuery.Services = append(report.BigQuery.Services, BillingServiceSpend{
-				Service:    strings.TrimSpace(r[0]),
-				GrossCost:  roundMoney(parseBQFloat(r[1])),
-				CreditUsed: roundMoney(parseBQFloat(r[2])),
-				NetCost:    roundMoney(parseBQFloat(r[3])),
+			gross := roundMoney(parseBQFloat(r[1]))
+			credit := roundMoney(parseBQFloat(r[2]))
+			net := roundMoney(parseBQFloat(r[3]))
+			if math.Abs(gross) <= 0.0001 && math.Abs(credit) <= 0.0001 && math.Abs(net) <= 0.0001 {
+				continue
+			}
+			res.Daily = append(res.Daily, BillingDailySpend{
+				Date:       strings.TrimSpace(r[0]),
+				GrossCost:  gross,
+				CreditUsed: credit,
+				NetCost:    net,
 			})
 		}
 	}
 
-	report.BigQuery.Status = "ok"
+	if vErr == nil && vStatus >= 200 && vStatus <= 299 {
+		for _, r := range svcRows {
+			if len(r) < 4 || strings.TrimSpace(r[0]) == "" {
+				continue
+			}
+			gross := roundMoney(parseBQFloat(r[1]))
+			credit := roundMoney(parseBQFloat(r[2]))
+			net := roundMoney(parseBQFloat(r[3]))
+			if math.Abs(gross) <= 0.0001 && math.Abs(credit) <= 0.0001 && math.Abs(net) <= 0.0001 {
+				continue
+			}
+			res.Services = append(res.Services, BillingServiceSpend{
+				Service:    strings.TrimSpace(r[0]),
+				GrossCost:  gross,
+				CreditUsed: credit,
+				NetCost:    net,
+			})
+		}
+	}
+
+	res.Status = "ok"
+	return res
 }
 
 type gcpStatusErr struct {
@@ -629,52 +728,79 @@ func (c *Client) runBigQuery(ctx context.Context, bqBase, jobProject, sql string
 }
 
 func (c *Client) gcpRequest(ctx context.Context, method, targetURL string, body any, accessToken, quotaProject string, out any) (int, string, error) {
-	var bodyReader io.Reader
+	var rawBody []byte
 	if body != nil {
-		raw, err := json.Marshal(body)
+		var err error
+		rawBody, err = json.Marshal(body)
 		if err != nil {
 			return 0, "", ErrInvalidResponse
 		}
-		bodyReader = strings.NewReader(string(raw))
-	}
-	req, err := http.NewRequestWithContext(ctx, method, targetURL, bodyReader)
-	if err != nil {
-		return 0, "", ErrNetwork
-	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	req.Header.Set("Accept", "application/json")
-	if strings.TrimSpace(quotaProject) != "" {
-		req.Header.Set("X-Goog-User-Project", strings.TrimSpace(quotaProject))
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if c.UserAgent != "" {
-		req.Header.Set("User-Agent", c.UserAgent)
 	}
 
-	client := c.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: defaultHTTPTimeout}
+	var client *http.Client
+	if c.HTTPClient == nil {
+		client = &http.Client{Timeout: billingHTTPTimeout}
+	} else if c.HTTPClient.Timeout > 0 && c.HTTPClient.Timeout < billingHTTPTimeout {
+		cloned := *c.HTTPClient
+		cloned.Timeout = billingHTTPTimeout
+		client = &cloned
+	} else {
+		client = c.HTTPClient
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, "", transportError(err)
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
-	if err != nil {
-		return resp.StatusCode, "", ErrNetwork
-	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return resp.StatusCode, extractGCPErrorMessage(raw), nil
-	}
-	if out != nil && len(raw) > 0 {
-		if err := json.Unmarshal(raw, out); err != nil {
-			return resp.StatusCode, "", ErrInvalidResponse
+
+	for attempt := 0; attempt < 2; attempt++ {
+		var bodyReader io.Reader
+		if rawBody != nil {
+			bodyReader = bytes.NewReader(rawBody)
 		}
+		req, err := http.NewRequestWithContext(ctx, method, targetURL, bodyReader)
+		if err != nil {
+			return 0, "", ErrNetwork
+		}
+		req.Header.Set("Authorization", "Bearer "+accessToken)
+		req.Header.Set("Accept", "application/json")
+		if strings.TrimSpace(quotaProject) != "" {
+			req.Header.Set("X-Goog-User-Project", strings.TrimSpace(quotaProject))
+		}
+		if rawBody != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if c.UserAgent != "" {
+			req.Header.Set("User-Agent", c.UserAgent)
+		}
+
+		resp, err := client.Do(req)
+		if err != nil {
+			tErr := transportError(err)
+			if attempt == 0 && ctx.Err() == nil && (errors.Is(tErr, ErrNetwork) || errors.Is(tErr, ErrTimeout)) {
+				select {
+				case <-time.After(350 * time.Millisecond):
+					continue
+				case <-ctx.Done():
+					return 0, "", transportError(ctx.Err())
+				}
+			}
+			return 0, "", tErr
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+		resp.Body.Close()
+		if readErr != nil {
+			if attempt == 0 && ctx.Err() == nil {
+				continue
+			}
+			return resp.StatusCode, "", ErrNetwork
+		}
+		if resp.StatusCode < 200 || resp.StatusCode > 299 {
+			return resp.StatusCode, extractGCPErrorMessage(raw), nil
+		}
+		if out != nil && len(raw) > 0 {
+			if err := json.Unmarshal(raw, out); err != nil {
+				return resp.StatusCode, "", ErrInvalidResponse
+			}
+		}
+		return resp.StatusCode, "", nil
 	}
-	return resp.StatusCode, "", nil
+	return 0, "", ErrNetwork
 }
 
 func extractGCPErrorMessage(raw []byte) string {

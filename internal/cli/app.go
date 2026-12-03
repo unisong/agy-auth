@@ -48,6 +48,7 @@ type App struct {
 }
 
 func New() (*App, error) {
+	usage.InstallSystemProxy()
 	store, err := registry.DefaultStore()
 	if err != nil {
 		return nil, err

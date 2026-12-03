@@ -11,7 +11,7 @@ import (
 	"github.com/fikrilal/agy-auth/internal/usage"
 )
 
-const billingTimeout = 30 * time.Second
+const billingTimeout = 60 * time.Second
 
 func (a *App) cmdBilling(args []string) int {
 	fs := a.newFlagSet("billing")

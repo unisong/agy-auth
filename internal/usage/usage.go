@@ -142,6 +142,7 @@ type Client struct {
 }
 
 func NewClient(version string) *Client {
+	InstallSystemProxy()
 	return &Client{
 		Endpoint:   DefaultEndpoint,
 		ProjectID:  DefaultProjectID(),

@@ -78,6 +78,7 @@ namespace AgyAuthManager
         public string ReportsUrl = "";
         public string BudgetsUrl = "";
         public string ExportUrl = "";
+        public string LastError = "";
     }
 
     internal sealed class CloudCreditConfig
@@ -209,8 +210,9 @@ namespace AgyAuthManager
 
             if (s.HasBigQueryData)
             {
-                s.SourceLabel = "BigQuery 已同步";
-                double extraAfterBq = 0.0;
+                double baseUsed = Math.Max(0.0, cfg.BaselineUsed + cfg.LastSync.BqCreditsUsed);
+                double pendingGap = 0.0;
+                double extraSpendAfterBq = 0.0;
                 string bqLastDate = cfg.LastSync.BqLastDate ?? "";
 
                 foreach (var d in cfg.LastSync.Daily)
@@ -241,16 +243,57 @@ namespace AgyAuthManager
                     }));
                 }
 
-                // Also show local manual records; only add manual "spend" strictly after bqLastDate to avoid double-counting
+                // Locate the newest balance calibration on or after bqLastDate to bridge BigQuery's 12-24h export lag
+                // without ever double-counting (auto-expires to 0 once BigQuery catches up or advances past that date).
+                CreditLedgerRecord latestActiveBalance = null;
+                int latestActiveBalanceIdx = -1;
                 if (cfg.Records != null)
                 {
-                    foreach (var rec in cfg.Records)
+                    for (int i = 0; i < cfg.Records.Count; i++)
                     {
+                        var rec = cfg.Records[i];
+                        if (!string.Equals(rec.Kind, "balance", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (string.IsNullOrEmpty(bqLastDate) || string.CompareOrdinal(rec.Date, bqLastDate) >= 0)
+                        {
+                            if (latestActiveBalance == null ||
+                                string.CompareOrdinal(rec.Date, latestActiveBalance.Date) > 0 ||
+                                (string.Equals(rec.Date, latestActiveBalance.Date, StringComparison.Ordinal) && i > latestActiveBalanceIdx))
+                            {
+                                latestActiveBalance = rec;
+                                latestActiveBalanceIdx = i;
+                            }
+                        }
+                    }
+
+                    if (latestActiveBalance != null)
+                    {
+                        double targetUsed = Math.Max(0.0, s.TotalGrant - latestActiveBalance.Amount);
+                        pendingGap = Math.Max(0.0, targetUsed - baseUsed);
+                        if (pendingGap > 0.005 && !string.IsNullOrWhiteSpace(latestActiveBalance.Date))
+                        {
+                            DailySpendPoint existing;
+                            if (!dailySpendMap.TryGetValue(latestActiveBalance.Date, out existing))
+                            {
+                                existing = new DailySpendPoint { Date = latestActiveBalance.Date };
+                                dailySpendMap[latestActiveBalance.Date] = existing;
+                            }
+                            existing.GrossCost += pendingGap;
+                            existing.CreditUsed += pendingGap;
+                        }
+                    }
+
+                    for (int i = 0; i < cfg.Records.Count; i++)
+                    {
+                        var rec = cfg.Records[i];
                         if (string.Equals(rec.Kind, "spend", StringComparison.OrdinalIgnoreCase))
                         {
-                            if (!string.IsNullOrEmpty(bqLastDate) && string.CompareOrdinal(rec.Date, bqLastDate) > 0)
+                            bool afterBq = !string.IsNullOrEmpty(bqLastDate) && string.CompareOrdinal(rec.Date, bqLastDate) > 0;
+                            bool afterBal = latestActiveBalance == null ||
+                                string.CompareOrdinal(rec.Date, latestActiveBalance.Date) > 0 ||
+                                (string.Equals(rec.Date, latestActiveBalance.Date, StringComparison.Ordinal) && i > latestActiveBalanceIdx);
+                            if (afterBq && afterBal)
                             {
-                                extraAfterBq += rec.Amount;
+                                extraSpendAfterBq += rec.Amount;
                                 DailySpendPoint existing;
                                 if (!dailySpendMap.TryGetValue(rec.Date, out existing))
                                 {
@@ -269,13 +312,21 @@ namespace AgyAuthManager
                                 SourceFg = Palette.VioletInk,
                                 Note = string.IsNullOrWhiteSpace(rec.Note) ? "本地补充消耗记录" : rec.Note,
                                 SpendLabel = FormatMoney(rec.Amount, s.Currency),
-                                DetailLabel = "本地记录",
+                                DetailLabel = (afterBq && afterBal) ? "待导出补充" : "已由 BigQuery 覆盖",
                                 DetailFg = Palette.SlateInk,
                                 DeleteVisibility = Visibility.Visible
                             }));
                         }
                         else
                         {
+                            string balSpendLabel;
+                            if (latestActiveBalance != null && i == latestActiveBalanceIdx)
+                                balSpendLabel = pendingGap > 0.005 ? ("待导出 +" + FormatMoney(pendingGap, s.Currency)) : "已与 BigQuery 对齐";
+                            else if (!string.IsNullOrEmpty(bqLastDate) && string.CompareOrdinal(rec.Date, bqLastDate) < 0)
+                                balSpendLabel = "已由 BigQuery 接管";
+                            else
+                                balSpendLabel = "已由更新校准覆盖";
+
                             history.Add(Tuple.Create(rec.Date, seq++, new HistoryRowViewModel
                             {
                                 RecordId = rec.Id,
@@ -284,7 +335,7 @@ namespace AgyAuthManager
                                 SourceBg = Palette.EmeraldSoft,
                                 SourceFg = Palette.EmeraldInk,
                                 Note = string.IsNullOrWhiteSpace(rec.Note) ? "控制台余额快照" : rec.Note,
-                                SpendLabel = "—",
+                                SpendLabel = balSpendLabel,
                                 DetailLabel = "余 " + FormatMoney(rec.Amount, s.Currency),
                                 DetailFg = Palette.EmeraldInk,
                                 DeleteVisibility = Visibility.Visible
@@ -293,7 +344,14 @@ namespace AgyAuthManager
                     }
                 }
 
-                s.UsedTotal = Math.Max(0.0, cfg.BaselineUsed + cfg.LastSync.BqCreditsUsed + extraAfterBq);
+                if (!string.IsNullOrWhiteSpace(cfg.LastSync.LastError))
+                    s.SourceLabel = "BigQuery 已缓存 · 待重试";
+                else if (pendingGap > 0.005)
+                    s.SourceLabel = "BigQuery + 实时校准";
+                else
+                    s.SourceLabel = "BigQuery 已同步";
+
+                s.UsedTotal = Math.Max(0.0, baseUsed + pendingGap + extraSpendAfterBq);
                 s.NetOverage = Math.Max(0.0, cfg.LastSync.BqNetCost);
 
                 // Services breakdown bars
@@ -313,7 +371,12 @@ namespace AgyAuthManager
             {
                 bool hasRecords = cfg.Records != null && cfg.Records.Count > 0;
                 bool waitingBq = cfg.LastSync != null && string.Equals(cfg.LastSync.BqStatus, "no_data", StringComparison.OrdinalIgnoreCase);
-                if (waitingBq && hasRecords)
+                bool syncFailed = cfg.LastSync != null &&
+                    (string.Equals(cfg.LastSync.BillingStatus, "error", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(cfg.LastSync.BqStatus, "error", StringComparison.OrdinalIgnoreCase));
+                if (syncFailed)
+                    s.SourceLabel = hasRecords ? "本地账本 · 同步失败" : "云端同步失败";
+                else if (waitingBq && hasRecords)
                     s.SourceLabel = cfg.AutoSync ? "已校准 · 自动同步中" : "已校准 · 待首次导出";
                 else if (waitingBq)
                     s.SourceLabel = cfg.AutoSync ? "待导出 · 自动同步中" : "BigQuery 等待导出";
@@ -618,6 +681,138 @@ namespace AgyAuthManager
             return (DateTimeOffset.UtcNow - dto.ToUniversalTime()) >= maxAge;
         }
 
+        public static string FriendlySyncError(string raw)
+        {
+            string s = (raw ?? "").Trim();
+            if (string.IsNullOrEmpty(s)) return "云端账单接口请求失败";
+            if (s.IndexOf("quota network failure", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "网络连接或系统代理异常，请检查网络或代理设置";
+            if (s.IndexOf("quota request timed out", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                s.IndexOf("deadline exceeded", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                s.IndexOf("timeout", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "云端账单接口请求超时，请稍后重试";
+            if (s.IndexOf("token refresh failed", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                s.IndexOf("unauthorized", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Google 授权令牌已过期或刷新失败，请重新授权";
+            if (s.IndexOf("access denied", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                s.IndexOf("permission", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "当前账号缺少 Cloud Billing / BigQuery 查看权限";
+            return s;
+        }
+
+        private static CloudBillingSnapshot CloneSync(CloudBillingSnapshot src)
+        {
+            if (src == null) return null;
+            return new CloudBillingSnapshot
+            {
+                UpdatedAt = src.UpdatedAt ?? "",
+                BillingEnabled = src.BillingEnabled,
+                BillingAccountId = src.BillingAccountId ?? "",
+                BillingAccountName = src.BillingAccountName ?? "",
+                BillingOpen = src.BillingOpen,
+                Currency = src.Currency ?? "",
+                BillingStatus = src.BillingStatus ?? "",
+                BillingMessage = src.BillingMessage ?? "",
+                BudgetsStatus = src.BudgetsStatus ?? "",
+                Budgets = src.Budgets != null ? new List<BillingBudgetItem>(src.Budgets) : new List<BillingBudgetItem>(),
+                BqStatus = src.BqStatus ?? "",
+                BqMessage = src.BqMessage ?? "",
+                BqTable = src.BqTable ?? "",
+                BqFirstDate = src.BqFirstDate ?? "",
+                BqLastDate = src.BqLastDate ?? "",
+                BqGrossCost = src.BqGrossCost,
+                BqCreditsUsed = src.BqCreditsUsed,
+                BqNetCost = src.BqNetCost,
+                Daily = src.Daily != null ? new List<DailySpendPoint>(src.Daily) : new List<DailySpendPoint>(),
+                Services = src.Services != null ? new List<ServiceSpendItem>(src.Services) : new List<ServiceSpendItem>(),
+                CreditsUrl = src.CreditsUrl ?? "",
+                ReportsUrl = src.ReportsUrl ?? "",
+                BudgetsUrl = src.BudgetsUrl ?? "",
+                ExportUrl = src.ExportUrl ?? "",
+                LastError = src.LastError ?? ""
+            };
+        }
+
+        public static CloudBillingSnapshot MergeSync(CloudBillingSnapshot previous, CloudBillingSnapshot fresh)
+        {
+            if (fresh == null) return CloneSync(previous);
+
+            bool freshBillingOk = string.Equals(fresh.BillingStatus, "ok", StringComparison.OrdinalIgnoreCase);
+            bool freshBqOk = string.Equals(fresh.BqStatus, "ok", StringComparison.OrdinalIgnoreCase);
+            bool freshBillingErr = string.Equals(fresh.BillingStatus, "error", StringComparison.OrdinalIgnoreCase);
+            bool freshBqErr = string.Equals(fresh.BqStatus, "error", StringComparison.OrdinalIgnoreCase);
+
+            bool prevBillingOk = previous != null && string.Equals(previous.BillingStatus, "ok", StringComparison.OrdinalIgnoreCase);
+            bool prevBqOk = previous != null && string.Equals(previous.BqStatus, "ok", StringComparison.OrdinalIgnoreCase);
+
+            // Preserve the last good snapshot if a transient network/proxy/timeout error occurs
+            if ((freshBillingErr || freshBqErr) && !freshBillingOk && !freshBqOk && (prevBillingOk || prevBqOk))
+            {
+                var kept = CloneSync(previous);
+                string rawErr = !string.IsNullOrWhiteSpace(fresh.BillingMessage) ? fresh.BillingMessage : fresh.BqMessage;
+                kept.LastError = "上次同步失败（" + FriendlySyncError(rawErr) + "），已保留历史数据";
+                return kept;
+            }
+
+            var merged = CloneSync(fresh);
+            if (freshBqOk && freshBillingErr && prevBillingOk)
+            {
+                merged.BillingEnabled = previous.BillingEnabled;
+                merged.BillingAccountId = previous.BillingAccountId ?? "";
+                merged.BillingAccountName = previous.BillingAccountName ?? "";
+                merged.BillingOpen = previous.BillingOpen;
+                if (string.IsNullOrWhiteSpace(merged.Currency)) merged.Currency = previous.Currency ?? "";
+                merged.BillingStatus = previous.BillingStatus ?? "";
+                merged.BillingMessage = previous.BillingMessage ?? "";
+                if (merged.Budgets.Count == 0 && previous.Budgets != null && previous.Budgets.Count > 0)
+                {
+                    merged.BudgetsStatus = previous.BudgetsStatus ?? "";
+                    merged.Budgets = new List<BillingBudgetItem>(previous.Budgets);
+                }
+                if (string.IsNullOrWhiteSpace(merged.CreditsUrl)) merged.CreditsUrl = previous.CreditsUrl ?? "";
+                if (string.IsNullOrWhiteSpace(merged.ReportsUrl)) merged.ReportsUrl = previous.ReportsUrl ?? "";
+                if (string.IsNullOrWhiteSpace(merged.BudgetsUrl)) merged.BudgetsUrl = previous.BudgetsUrl ?? "";
+                if (string.IsNullOrWhiteSpace(merged.ExportUrl)) merged.ExportUrl = previous.ExportUrl ?? "";
+                merged.LastError = "结算状态刷新失败（" + FriendlySyncError(fresh.BillingMessage) + "），BigQuery 已更新";
+                return merged;
+            }
+
+            if (freshBillingOk && freshBqErr && prevBqOk)
+            {
+                merged.BqStatus = previous.BqStatus ?? "";
+                merged.BqMessage = previous.BqMessage ?? "";
+                merged.BqTable = previous.BqTable ?? "";
+                merged.BqFirstDate = previous.BqFirstDate ?? "";
+                merged.BqLastDate = previous.BqLastDate ?? "";
+                merged.BqGrossCost = previous.BqGrossCost;
+                merged.BqCreditsUsed = previous.BqCreditsUsed;
+                merged.BqNetCost = previous.BqNetCost;
+                merged.Daily = previous.Daily != null ? new List<DailySpendPoint>(previous.Daily) : new List<DailySpendPoint>();
+                merged.Services = previous.Services != null ? new List<ServiceSpendItem>(previous.Services) : new List<ServiceSpendItem>();
+                merged.LastError = "BigQuery 刷新失败（" + FriendlySyncError(fresh.BqMessage) + "），已保留历史账单";
+                return merged;
+            }
+
+            if (freshBillingOk && !string.Equals(fresh.BudgetsStatus, "ok", StringComparison.OrdinalIgnoreCase) &&
+                previous != null && string.Equals(previous.BudgetsStatus, "ok", StringComparison.OrdinalIgnoreCase) &&
+                previous.Budgets != null && previous.Budgets.Count > 0)
+            {
+                merged.BudgetsStatus = previous.BudgetsStatus ?? "";
+                merged.Budgets = new List<BillingBudgetItem>(previous.Budgets);
+            }
+
+            if (freshBillingErr || freshBqErr)
+            {
+                string rawErr = !string.IsNullOrWhiteSpace(fresh.BillingMessage) ? fresh.BillingMessage : fresh.BqMessage;
+                merged.LastError = FriendlySyncError(rawErr);
+            }
+            else
+            {
+                merged.LastError = "";
+            }
+            return merged;
+        }
+
         private static Dictionary<string, object> SerializeConfig(CloudCreditConfig cfg)
         {
             var recs = new List<object>();
@@ -699,7 +894,8 @@ namespace AgyAuthManager
                 { "credits_url", s.CreditsUrl },
                 { "reports_url", s.ReportsUrl },
                 { "budgets_url", s.BudgetsUrl },
-                { "export_url", s.ExportUrl }
+                { "export_url", s.ExportUrl },
+                { "last_error", s.LastError ?? "" }
             };
         }
 
@@ -762,7 +958,8 @@ namespace AgyAuthManager
                 CreditsUrl = Str(d, "credits_url", ""),
                 ReportsUrl = Str(d, "reports_url", ""),
                 BudgetsUrl = Str(d, "budgets_url", ""),
-                ExportUrl = Str(d, "export_url", "")
+                ExportUrl = Str(d, "export_url", ""),
+                LastError = Str(d, "last_error", "")
             };
             ParseBudgetsDailyServices(d, s);
             return s;
@@ -1003,7 +1200,17 @@ namespace AgyAuthManager
 
                 // Source badge
                 syncText.Text = sum.SourceLabel;
-                if (sum.HasBigQueryData)
+                bool hasSyncWarn = cfg.LastSync != null &&
+                    (!string.IsNullOrWhiteSpace(cfg.LastSync.LastError) ||
+                     string.Equals(cfg.LastSync.BillingStatus, "error", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(cfg.LastSync.BqStatus, "error", StringComparison.OrdinalIgnoreCase));
+                if (hasSyncWarn)
+                {
+                    syncBadge.Background = Palette.AmberSoft;
+                    syncDot.Fill = Palette.AmberBar;
+                    syncText.Foreground = Palette.AmberInk;
+                }
+                else if (sum.HasBigQueryData)
                 {
                     syncBadge.Background = Palette.EmeraldSoft;
                     syncDot.Fill = Palette.EmeraldDot;
@@ -1099,17 +1306,33 @@ namespace AgyAuthManager
                 else if (sum.HasBigQueryData)
                 {
                     kpiCloudStatus.Text = !string.IsNullOrWhiteSpace(cfg.LastSync.BillingAccountName) ? cfg.LastSync.BillingAccountName : "BigQuery 已连接";
-                    kpiCloudStatus.Foreground = Palette.EmeraldInk;
-                    string budInfo = cfg.LastSync.Budgets.Count > 0
-                        ? string.Format("已设 {0} 条预算告警", cfg.LastSync.Budgets.Count)
-                        : "建议前往控制台设置预算上限";
-                    kpiCloudMeta.Text = budInfo;
+                    kpiCloudStatus.Foreground = !string.IsNullOrWhiteSpace(cfg.LastSync.LastError) ? Palette.AmberInk : Palette.EmeraldInk;
+                    if (!string.IsNullOrWhiteSpace(cfg.LastSync.LastError))
+                    {
+                        kpiCloudMeta.Text = cfg.LastSync.LastError;
+                    }
+                    else
+                    {
+                        string lastDay = !string.IsNullOrWhiteSpace(cfg.LastSync.BqLastDate) && cfg.LastSync.BqLastDate.Length >= 10
+                            ? cfg.LastSync.BqLastDate.Substring(5, 5)
+                            : cfg.LastSync.BqLastDate;
+                        string budInfo = cfg.LastSync.Budgets.Count > 0
+                            ? string.Format("已设 {0} 条预算告警", cfg.LastSync.Budgets.Count)
+                            : "建议前往控制台设置预算上限";
+                        kpiCloudMeta.Text = !string.IsNullOrWhiteSpace(lastDay)
+                            ? (budInfo + " · 账单至 " + lastDay)
+                            : budInfo;
+                    }
                 }
                 else if (cfg.LastSync.BillingStatus == "ok")
                 {
                     kpiCloudStatus.Text = !string.IsNullOrWhiteSpace(cfg.LastSync.BillingAccountName) ? cfg.LastSync.BillingAccountName : "已关联结算账号";
-                    kpiCloudStatus.Foreground = Palette.BlueInk;
-                    if (string.Equals(cfg.LastSync.BqStatus, "no_data", StringComparison.OrdinalIgnoreCase))
+                    kpiCloudStatus.Foreground = !string.IsNullOrWhiteSpace(cfg.LastSync.LastError) ? Palette.AmberInk : Palette.BlueInk;
+                    if (!string.IsNullOrWhiteSpace(cfg.LastSync.LastError))
+                    {
+                        kpiCloudMeta.Text = cfg.LastSync.LastError;
+                    }
+                    else if (string.Equals(cfg.LastSync.BqStatus, "no_data", StringComparison.OrdinalIgnoreCase))
                     {
                         kpiCloudMeta.Text = cfg.LastSync.Budgets.Count > 0
                             ? string.Format("已设 {0} 条预算 · BigQuery 待首日写入", cfg.LastSync.Budgets.Count)
@@ -1121,6 +1344,16 @@ namespace AgyAuthManager
                             ? string.Format("已设 {0} 条预算 · 未开启 BigQuery 导出", cfg.LastSync.Budgets.Count)
                             : "未开启 BigQuery 账单导出（可一键前往开启）";
                     }
+                }
+                else if (string.Equals(cfg.LastSync.BillingStatus, "error", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(cfg.LastSync.BqStatus, "error", StringComparison.OrdinalIgnoreCase))
+                {
+                    kpiCloudStatus.Text = "云端同步失败";
+                    kpiCloudStatus.Foreground = Palette.AmberInk;
+                    string rawErr = !string.IsNullOrWhiteSpace(cfg.LastSync.LastError)
+                        ? cfg.LastSync.LastError
+                        : CloudCreditsStore.FriendlySyncError(!string.IsNullOrWhiteSpace(cfg.LastSync.BillingMessage) ? cfg.LastSync.BillingMessage : cfg.LastSync.BqMessage);
+                    kpiCloudMeta.Text = rawErr;
                 }
                 else
                 {
@@ -1158,7 +1391,15 @@ namespace AgyAuthManager
                     servicesList.ItemsSource = null;
                     servicesList.Visibility = Visibility.Collapsed;
                     syncGuidePanel.Visibility = Visibility.Visible;
-                    if (cfg.LastSync != null && !string.IsNullOrWhiteSpace(cfg.LastSync.BqMessage))
+                    if (cfg.LastSync != null &&
+                        (string.Equals(cfg.LastSync.BillingStatus, "error", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(cfg.LastSync.BqStatus, "error", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        bqStatusTitle.Text = "云端同步暂时失败（可点击右上角重试）";
+                        string rawErr = !string.IsNullOrWhiteSpace(cfg.LastSync.BillingMessage) ? cfg.LastSync.BillingMessage : cfg.LastSync.BqMessage;
+                        bqStatusDetail.Text = CloudCreditsStore.FriendlySyncError(rawErr) + "。网络或代理恢复后点击“同步云端账单”即可重新获取。";
+                    }
+                    else if (cfg.LastSync != null && !string.IsNullOrWhiteSpace(cfg.LastSync.BqMessage))
                     {
                         if (string.Equals(cfg.LastSync.BqStatus, "no_data", StringComparison.OrdinalIgnoreCase))
                             bqStatusTitle.Text = cfg.AutoSync ? "BigQuery 自动同步已就绪（等待首次导出）" : "BigQuery 导出已就绪（等待首次导出）";
@@ -1264,16 +1505,22 @@ namespace AgyAuthManager
                         string bqSpec = cfg.BigQuerySpec;
                         snap = await Task.Run(() => auth.FetchCloudBilling(account.Id, bqSpec, 30));
                     }
-                    cfg.LastSync = snap;
-                    if (!cfg.Configured && snap.BqStatus == "ok") cfg.Configured = true;
-                    if (!string.IsNullOrWhiteSpace(snap.Currency) && string.IsNullOrWhiteSpace(cfg.Currency))
-                        cfg.Currency = snap.Currency;
+                    var merged = CloudCreditsStore.MergeSync(cfg.LastSync, snap);
+                    cfg.LastSync = merged;
+                    if (!cfg.Configured && merged != null && merged.BqStatus == "ok") cfg.Configured = true;
+                    if (merged != null && !string.IsNullOrWhiteSpace(merged.Currency) && string.IsNullOrWhiteSpace(cfg.Currency))
+                        cfg.Currency = merged.Currency;
                     store.Set(account.Id, cfg);
                     if (onDataChanged != null) onDataChanged();
                     if (closed) return;
                     render();
-                    if (snap.BqStatus == "ok")
+                    if (snap.BqStatus == "ok" && (merged == null || string.IsNullOrWhiteSpace(merged.LastError)))
                         statusText.Text = "✓ 已从 BigQuery 同步最新官方消耗（表：" + snap.BqTable + "）。";
+                    else if (merged != null && !string.IsNullOrWhiteSpace(merged.LastError))
+                        statusText.Text = "⚠ " + merged.LastError;
+                    else if (string.Equals(snap.BillingStatus, "error", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(snap.BqStatus, "error", StringComparison.OrdinalIgnoreCase))
+                        statusText.Text = "⚠ 云端同步失败：" + CloudCreditsStore.FriendlySyncError(!string.IsNullOrWhiteSpace(snap.BillingMessage) ? snap.BillingMessage : snap.BqMessage);
                     else
                         statusText.Text = "云端同步完成：" + (!string.IsNullOrWhiteSpace(snap.BqMessage) ? snap.BqMessage : "未检测到 BigQuery 账单导出表。");
                 }
@@ -1281,8 +1528,10 @@ namespace AgyAuthManager
                 {
                     if (closed) return;
                     string msg = ex is AggregateException ? ((AggregateException)ex).Flatten().InnerExceptions[0].Message : ex.Message;
-                    statusText.Text = (silent ? "自动同步未完成：" : "云端同步未完成：") + msg;
-                    if (!selfTest && !silent) MessageBox.Show(dlg, msg, "同步云端账单失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    string friendly = CloudCreditsStore.FriendlySyncError(msg);
+                    render();
+                    statusText.Text = (silent ? "自动同步未完成：" : "云端同步未完成：") + friendly;
+                    if (!selfTest && !silent) MessageBox.Show(dlg, friendly, "同步云端账单失败", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
                 finally
                 {
@@ -1491,22 +1740,25 @@ namespace AgyAuthManager
                     return;
                 }
 
+                string recDateStr = parsedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 cfg.Records.Add(new CreditLedgerRecord
                 {
                     Id = "rec_" + Guid.NewGuid().ToString("N").Substring(0, 8),
-                    Date = parsedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    Date = recDateStr,
                     Kind = isBalance ? "balance" : "spend",
                     Amount = Math.Round(val, 2),
                     Note = noteInput.Text.Trim()
                 });
-                // Keep BaselineUsed aligned whenever the user calibrates remaining balance from GCP Console
-                if (isBalance)
+                // Avoid modifying BaselineUsed for post-BigQuery or pre-export balance snapshots so BigQuery backfill
+                // and next-day exports never double-count; only backdated pre-BigQuery calibrations update BaselineUsed.
+                if (isBalance &&
+                    cfg.LastSync != null &&
+                    string.Equals(cfg.LastSync.BqStatus, "ok", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrEmpty(cfg.LastSync.BqFirstDate) &&
+                    string.CompareOrdinal(recDateStr, cfg.LastSync.BqFirstDate) < 0)
                 {
                     double targetUsed = Math.Max(0.0, (cfg.TotalGrant > 0 ? cfg.TotalGrant : 300.0) - Math.Round(val, 2));
-                    if (cfg.LastSync != null && string.Equals(cfg.LastSync.BqStatus, "ok", StringComparison.OrdinalIgnoreCase))
-                        cfg.BaselineUsed = Math.Round(Math.Max(0.0, targetUsed - cfg.LastSync.BqCreditsUsed), 2);
-                    else
-                        cfg.BaselineUsed = Math.Round(targetUsed, 2);
+                    cfg.BaselineUsed = Math.Round(targetUsed, 2);
                 }
                 cfg.Configured = true;
                 store.Set(account.Id, cfg);
