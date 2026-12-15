@@ -171,7 +171,7 @@ if (!$SkipShortcuts) {
 if ($isSplitDeploy) {
     try {
         $pkgPath = Join-Path $repoRoot 'package.json'
-        $pkgVer = if (Test-Path -LiteralPath $pkgPath -PathType Leaf) { (Get-Content -LiteralPath $pkgPath -Raw | ConvertFrom-Json).version } else { '0.5.3' }
+        $pkgVer = if (Test-Path -LiteralPath $pkgPath -PathType Leaf) { (Get-Content -LiteralPath $pkgPath -Raw | ConvertFrom-Json).version } else { '1.0.0' }
         $gitCmd = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue
         $repoUrl = 'https://github.com/unisong/agy-auth.git'
         $headCommit = ''

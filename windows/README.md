@@ -1,6 +1,6 @@
 # Windows 中文账号管理
 
-此目录保存本 fork 的中文 WPF 桌面账号管理器（原生编译宿主 `AgyAuthManager.cs` + `ui/*.xaml`），以及无控制台启动器的源码。Go CLI 版本保持 `0.5.3`；没有修改官方 Antigravity 客户端，也不额外发布 npm 包或 Release。
+此目录保存本项目的中文 WPF 桌面账号管理器（原生编译宿主 `AgyAuthManager.exe` + `ui/*.xaml`）以及无控制台启动器的源码。本项目源自上游 `fikrilal/agy-auth`（`v0.5.3`），现已转为个人独立维护并自 **`v1.0.0`** 基线开始独立迭代，通过 [GitHub Releases](https://github.com/unisong/agy-auth/releases) 发布源码与 Windows x64 便携包；不修改官方 Antigravity 客户端，也不发布 npm 包。
 
 ## 功能
 

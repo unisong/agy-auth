@@ -1,16 +1,16 @@
 {
   "name": "@fikrilal/agy-auth",
-  "version": "0.5.3",
+  "version": "1.0.0",
   "description": "Multi-account switcher for Google Antigravity CLI (agy) and the Antigravity Desktop app",
   "license": "MIT",
   "author": "ahmad fikril <fikrildev@gmail.com>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/fikrilal/agy-auth.git"
+    "url": "git+https://github.com/unisong/agy-auth.git"
   },
-  "homepage": "https://github.com/fikrilal/agy-auth#readme",
+  "homepage": "https://github.com/unisong/agy-auth#readme",
   "bugs": {
-    "url": "https://github.com/fikrilal/agy-auth/issues"
+    "url": "https://github.com/unisong/agy-auth/issues"
   },
   "bin": {
     "agy-auth": "npm/bin/agy-auth.js"

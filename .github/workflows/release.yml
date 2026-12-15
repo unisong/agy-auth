@@ -54,7 +54,7 @@ jobs:
           const section = (next < 0 ? log.slice(start) : log.slice(start, next)).trim();
           const previous = next < 0 ? "" : (log.slice(next).match(/^## \[(\d+\.\d+\.\d+)\]/m) || [])[1];
           const compare = previous
-            ? `\n\n**Full Changelog**: https://github.com/fikrilal/agy-auth/compare/v${previous}...v${version}\n`
+            ? `\n\n**Full Changelog**: https://github.com/unisong/agy-auth/compare/v${previous}...v${version}\n`
             : "\n";
           fs.writeFileSync("release-notes.md", section + compare);
           EOF

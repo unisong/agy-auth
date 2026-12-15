@@ -1,41 +1,34 @@
 # agy-auth
 
-[![npm](https://img.shields.io/npm/v/@fikrilal/agy-auth?label=npm)](https://www.npmjs.com/package/@fikrilal/agy-auth)
-[![CI](https://github.com/fikrilal/agy-auth/actions/workflows/ci.yml/badge.svg)](https://github.com/fikrilal/agy-auth/actions/workflows/ci.yml)
-[![license](https://img.shields.io/github/license/fikrilal/agy-auth)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/unisong/agy-auth?label=release)](https://github.com/unisong/agy-auth/releases)
+[![license](https://img.shields.io/github/license/unisong/agy-auth)](LICENSE)
 
-`agy-auth` is an unofficial multi-account switcher for [Google Antigravity CLI](https://antigravity.google/docs/cli/overview) (`agy`) and the Antigravity Desktop app. Keep personal, work, and test accounts side by side, switch the live CLI credential and the Desktop profile, and see plan and quota limits without signing in again.
+> **版本与维护说明**：本仓库源自上游 [fikrilal/agy-auth](https://github.com/fikrilal/agy-auth)（基线 `v0.5.3`），现已转为**个人独立维护项目**，并自 **`v1.0.0`** 起采用独立版本号体系持续迭代，不再与上游版本绑定。
+
+`agy-auth` 是面向 [Google Antigravity CLI](https://antigravity.google/docs/cli/overview) (`agy`) 与 Antigravity Desktop 客户端的多账号切换与额度监控工具，同时提供 CLI 与原生 Windows 中文桌面端（`AgyAuthManager`），支持在 Google 订阅账号与 Google Cloud 按量计费配置之间一键安全切换，并直观查看订阅 5h/周限额与 Cloud 赠金消耗。
 
 ![Interactive Account Switcher](assets/demo-switch.png)
 
 ## Highlights
 
-- Switch accounts by row number, alias, email, or account ID.
-- Switch Antigravity CLI and the Desktop app together, or either one with `--target`.
-- See plan, 5-hour, weekly, group, and reset columns in `list` and `switch`.
-- Automatically rotate to accounts with remaining 5-hour quota with `agy-auth rotate`.
-- Compare Antigravity quota groups with `agy-auth usage` and `usage --all`.
-- Use live views with automatic switching away from exhausted groups.
-- Keep encrypted account snapshots and automatic backups.
+- **Windows 中文桌面管理器（[详细说明](windows/README.md)）**：原生 `.NET 4.8` WPF 界面、无控制台启动器、系统托盘快速切号与低内存驻留。
+- **订阅账号 5h & 周限额监控**：账号列表、顶部当前凭据条与托盘右键菜单实时展示 5 小时限额、7 日周限额及重置倒计时，点击可查看各模型组明细。
+- **Google Cloud 赠金与 BigQuery 账单同步**：支持 `agy-auth billing --json` 自动拉取结算账号、预算告警与 BigQuery 每日消费趋势，并支持实时余额校准与延迟期零重复累计交接。
+- **Windows 系统代理自适应**：自动读取 Windows 系统代理设置，桌面快捷方式或托盘启动无需手动配置代理环境变量。
+- **完整 CLI 能力**：支持按编号、别名、邮箱或项目 ID 切换 CLI / Desktop 凭据、`agy-auth usage --all --consumer`、`agy-auth rotate`、加密账号快照与自动备份。
 
 ## Install
 
-This fork also includes an optional **[Windows 中文账号管理界面](windows/README.md)** with high-DPI rendering, remembered window placement, and console-free shortcuts. Build it locally from source; credentials and machine-specific settings are not part of the repository.
+### Windows 桌面端（推荐）
 
-npm is the recommended install:
+直接前往 [GitHub Releases](https://github.com/unisong/agy-auth/releases) 下载最新 **`agy-auth-windows-x64-v*.zip`** 便携包解压即可使用，或参考 [Windows 中文账号管理说明](windows/README.md) 从源码本地编译安装。
 
-```shell
-npm install -g @fikrilal/agy-auth
-agy-auth version
-```
-
-Run it without a global install:
+### 从源码构建 CLI
 
 ```shell
-npx @fikrilal/agy-auth list
+go build -o bin/agy-auth ./cmd/agy-auth
+./bin/agy-auth version
 ```
-
-> The unscoped npm name `agy-auth` is an unrelated project. Install `@fikrilal/agy-auth`; it provides the `agy-auth` command.
 
 ## Quick start
 

@@ -4,6 +4,22 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-16
+
+本项目转为个人独立维护，从 `v1.0.0` 基线开始独立迭代（源自上游 `fikrilal/agy-auth` `v0.5.3`，不再与上游版本号绑定）。
+
+### Added
+
+- **Windows 原生中文账号管理界面（WPF）**：原生编译宿主 `AgyAuthManager.exe`、无控制台启动器 `AntigravityLauncher.exe`、多分辨率专属图标、高 DPI 适配、关闭缩小至系统托盘（托盘右键快速切号）、空闲工作集内存裁剪与单实例唤醒。
+- **订阅账号 5h 与周限额实时监控**：新增 `agy-auth usage --all --consumer --json` 并发查询；在主界面顶部当前凭据卡片、账号列表行内（双色迷你进度条胶囊 + 重置倒计时）、系统托盘菜单以及独立的模型组限额详情弹窗中实时展示各订阅账号的 5 小时限额与 7 日周限额，并支持本地缓存与断网保留。
+- **Google Cloud 赠金余额与账单追踪**：新增只读命令 `agy-auth billing --json`，支持 Cloud Billing / 预算告警与 BigQuery 账单导出并发同步、14 日消耗柱状图、服务分布、延迟期零重复累计实时校准交接与行内一键入口。
+- **版本徽章与 GitHub 仓库直达入口**：主界面顶部展示当前版本号并提供 GitHub 仓库一键直达按钮；支持别名编辑、按精确配置 ID 隔离删除与单账号一键切号快捷方式。
+
+### Fixed
+
+- 支持自动读取 Windows 注册表系统代理（`Internet Settings`），修复桌面快捷方式/托盘启动缺少代理环境变量导致的 `quota network failure`。
+- 并发化 Cloud Billing / Budgets / BigQuery 查询并增加重试与超时保护，瞬态同步失败自动保留历史有效数据且准确展示网络/代理诊断提示。
+
 ## [0.5.3] - 2026-11-23
 
 ### Added

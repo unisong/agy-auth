@@ -395,7 +395,7 @@ namespace AgyAuthManager
 
     internal sealed class AuthService
     {
-        public const string DefaultAppVersion = "0.5.3";
+        public const string DefaultAppVersion = "1.0.0";
         public const string DefaultRepositoryUrl = "https://github.com/unisong/agy-auth";
 
         public readonly string DeploymentRoot;
