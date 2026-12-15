@@ -4,7 +4,8 @@
 
 ## 功能
 
-- 显示当前本机凭据、订阅 / Cloud 模式、项目和地区；支持按模式筛选（全部 / 订阅 / Cloud）、右键快捷菜单、添加、保存、改别名、删除配置、切换账号与生成单账号快捷方式。
+- 显示当前本机凭据、订阅 / Cloud 模式、项目、地区、当前工具版本号及 GitHub 仓库直达入口；支持按模式筛选（全部 / 订阅 / Cloud）、右键快捷菜单、添加、保存、改别名、删除配置、切换账号与生成单账号快捷方式。
+- **订阅账号 5h 与周限额监控**：在主界面顶部当前凭据卡片、每个订阅账号行内以及系统托盘右键菜单直接显示剩余 `5h 限额` 与 `周限额` 百分比、迷你进度条和重置倒计时；通过 `agy-auth usage --all --consumer --json` 后台并发同步并本地缓存至 `private/subscription-quotas.json`，支持点击行内限额入口或底部“限额详情”查看各模型组（`Gemini Models`、`Claude and GPT models` 等）的独立限额与精确重置时间。
 - **Cloud 赠金余额与历史消耗监控**：支持为每个 Cloud（GCP 按量计费）配置查看剩余赠金、已消耗占比、近 7 日日均消耗与预计可用天数、近 14 日消耗柱状图、服务消耗分布及明细流水；提供“混合模式”——通过新增的只读命令 `agy-auth billing --json` 直接复用本机已加密 GCP 凭据查询 Google Cloud Billing / 预算告警与 BigQuery 账单导出（自动扫描或手动指定数据集），同时支持本地赠金额度设置、到期日、预警阈值（默认 80%）与余额快速校准，未开启 BigQuery 导出前立即可用，开启后自动同步每日官方数据。
 - 原生编译的 `.NET Framework 4.8` WPF 宿主（`bin/AgyAuthManager.exe`），不再驻留 PowerShell 与启动器进程；使用软件渲染与空闲/托盘工作集裁剪显著降低内存占用，并支持单实例唤醒。
 - 专属多分辨率应用图标（`ui/assets/agy-auth.ico`）与高对比度托盘图标（`ui/assets/agy-auth-tray.ico`），注册独立 `AppUserModelID`，消除任务栏 PowerShell 图标。

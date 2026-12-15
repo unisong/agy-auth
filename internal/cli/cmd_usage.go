@@ -15,22 +15,26 @@ import (
 )
 
 const usageGroupTimeout = 60 * time.Second
-const usageGroupWorkers = 3
+const usageGroupWorkers = 6
 
 func (a *App) cmdUsage(args []string) int {
 	fs := a.newFlagSet("usage")
 	all := fs.Bool("all", false, "show every stored account")
+	consumerOnly := fs.Bool("consumer", false, "only include consumer subscription accounts (requires --all)")
 	if ok, code := a.parseFlags(fs, args); !ok {
 		return code
 	}
 	if fs.NArg() > 1 {
 		return a.usageFor("usage", "usage accepts at most one query")
 	}
+	if *consumerOnly && !*all {
+		return a.usageFor("usage", "usage --consumer requires --all")
+	}
 	if *all && fs.NArg() > 0 {
 		return a.usageFor("usage", "usage --all does not take a query")
 	}
 	if *all {
-		return a.cmdUsageAll()
+		return a.cmdUsageAll(*consumerOnly)
 	}
 
 	reg, err := a.Store.Load()
@@ -58,6 +62,15 @@ func (a *App) cmdUsage(args []string) int {
 			"description": groups.Description,
 			"updated_at":  groups.UpdatedAt,
 			"groups":      groups.Groups,
+		}
+		if groups.Plan != "" {
+			payload["plan"] = groups.Plan
+		}
+		if groups.FiveHour != nil {
+			payload["five_hour"] = groups.FiveHour
+		}
+		if groups.Weekly != nil {
+			payload["weekly"] = groups.Weekly
 		}
 		if err := a.emitJSON(payload); err != nil {
 			return a.failCode("output_error", "", "could not write JSON output")
@@ -88,7 +101,7 @@ type usageAccount struct {
 	err    error
 }
 
-func (a *App) cmdUsageAll() int {
+func (a *App) cmdUsageAll(consumerOnly bool) int {
 	if a.UsageGroups == nil {
 		return a.failCode("quota_error", "Try again later.", "quota group provider is unavailable")
 	}
@@ -97,9 +110,39 @@ func (a *App) cmdUsageAll() int {
 		return a.registryFailure(err, "could not read the account registry")
 	}
 	if len(reg.Accounts) == 0 {
+		if consumerOnly && a.JSON {
+			if err := a.emitJSON(map[string]any{"accounts": []map[string]any{}}); err != nil {
+				return a.failCode("output_error", "", "could not write JSON output")
+			}
+			return 0
+		}
 		return a.failCode("account_not_found", "Run `agy-auth add` or `agy-auth login` first.", "no stored accounts")
 	}
 	rows := a.pickerRows(reg.Accounts, reg.Active, accountNumbers(reg))
+	if consumerOnly {
+		filtered := make([]accountRow, 0, len(rows))
+		for _, r := range rows {
+			method := strings.TrimSpace(r.AuthMethod)
+			if method == "" && r.token != nil {
+				method = strings.TrimSpace(r.token.AuthMethod)
+			}
+			if strings.EqualFold(method, agy.AuthMethodGCP) {
+				continue
+			}
+			filtered = append(filtered, r)
+		}
+		rows = filtered
+		if len(rows) == 0 {
+			if a.JSON {
+				if err := a.emitJSON(map[string]any{"accounts": []map[string]any{}}); err != nil {
+					return a.failCode("output_error", "", "could not write JSON output")
+				}
+				return 0
+			}
+			fmt.Fprintln(a.Out, "No consumer accounts stored.")
+			return 0
+		}
+	}
 	accounts := make([]usageAccount, len(rows))
 	for i := range rows {
 		accounts[i].row = rows[i]
@@ -157,13 +200,23 @@ func (a *App) cmdUsageAll() int {
 		payload := make([]map[string]any, 0, len(accounts))
 		for i := range accounts {
 			item := map[string]any{
-				"number": accounts[i].row.Number,
-				"id":     accounts[i].row.ID,
-				"email":  accounts[i].row.Email,
-				"alias":  accounts[i].row.Alias,
-				"active": accounts[i].row.Active,
+				"number":      accounts[i].row.Number,
+				"id":          accounts[i].row.ID,
+				"email":       accounts[i].row.Email,
+				"alias":       accounts[i].row.Alias,
+				"auth_method": accounts[i].row.AuthMethod,
+				"active":      accounts[i].row.Active,
 			}
 			if accounts[i].err == nil {
+				if accounts[i].groups.Plan != "" {
+					item["plan"] = accounts[i].groups.Plan
+				}
+				if accounts[i].groups.FiveHour != nil {
+					item["five_hour"] = accounts[i].groups.FiveHour
+				}
+				if accounts[i].groups.Weekly != nil {
+					item["weekly"] = accounts[i].groups.Weekly
+				}
 				item["description"] = accounts[i].groups.Description
 				item["updated_at"] = accounts[i].groups.UpdatedAt
 				item["groups"] = accounts[i].groups.Groups

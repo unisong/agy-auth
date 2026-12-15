@@ -195,18 +195,21 @@ var commandSpecs = []CommandSpec{
 	{
 		Name:     "usage",
 		Group:    "Account management",
-		Synopsis: "usage [query] [--all]",
+		Synopsis: "usage [query] [--all] [--consumer]",
 		Summary:  "Show Antigravity quota groups",
 		Usage: []string{
 			"agy-auth usage [<query>]",
-			"agy-auth usage --all",
+			"agy-auth usage --all [--consumer]",
 		},
 		Description: "Show the same quota groups as `agy /usage`: Gemini Models, Claude and GPT\n" +
 			"models, and any tier-specific group such as Ultra. Each group shows its 5-hour\n" +
 			"and weekly remaining percentage plus reset times. --all compares every stored\n" +
 			"account; a query selects one account.",
-		Options:  []OptionSpec{{Flag: "--all", Description: "Show every stored account"}},
-		Examples: []string{"agy-auth usage", "agy-auth usage work", "agy-auth usage --all", "agy-auth usage --json"},
+		Options: []OptionSpec{
+			{Flag: "--all", Description: "Show every stored account"},
+			{Flag: "--consumer", Description: "With --all, only query consumer subscription accounts"},
+		},
+		Examples: []string{"agy-auth usage", "agy-auth usage work", "agy-auth usage --all", "agy-auth usage --all --consumer --json"},
 	},
 	{
 		Name:     "billing",

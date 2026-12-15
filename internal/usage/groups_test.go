@@ -73,6 +73,15 @@ func TestFetchGroups(t *testing.T) {
 	if groups.UpdatedAt.IsZero() || groups.Description == "" {
 		t.Errorf("groups metadata = %+v", groups)
 	}
+	if groups.Plan != "Pro" {
+		t.Errorf("groups.Plan = %q, want Pro", groups.Plan)
+	}
+	if groups.FiveHour == nil || groups.FiveHour.RemainingPercent != 100 {
+		t.Errorf("groups.FiveHour = %+v", groups.FiveHour)
+	}
+	if groups.Weekly == nil || groups.Weekly.RemainingPercent != 58 {
+		t.Errorf("groups.Weekly = %+v", groups.Weekly)
+	}
 }
 
 func TestFetchGroupsRequestUsesCLIUserAgent(t *testing.T) {

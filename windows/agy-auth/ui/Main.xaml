@@ -21,7 +21,7 @@
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
 
-    <!-- Row 0: Brand Header & Tray Preference -->
+    <!-- Row 0: Brand Header, Version, GitHub Link & Tray Preference -->
     <Grid Grid.Row="0" Margin="0,0,0,18">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
@@ -38,18 +38,34 @@
             <Border Background="#E8EFFD" CornerRadius="5" Padding="7,2" Margin="9,2,0,0" VerticalAlignment="Center">
               <TextBlock Text="账号切换中心" FontSize="11.5" FontWeight="SemiBold" Foreground="#2563EB"/>
             </Border>
+            <Border x:Name="AppVersionBadge" Background="#EEF2F7" BorderBrush="#DCE4F0" BorderThickness="1" CornerRadius="5" Padding="6,1.5" Margin="7,2,0,0" VerticalAlignment="Center"
+                    ToolTip="当前工具版本">
+              <TextBlock x:Name="AppVersionText" Text="v0.5.3" FontSize="11" FontWeight="SemiBold" Foreground="#475569"/>
+            </Border>
           </StackPanel>
           <TextBlock Text="在 Google 订阅与 Cloud 按量计费配置之间安全切换" FontSize="12" Foreground="#64748B" Margin="0,3,0,0"/>
         </StackPanel>
       </StackPanel>
 
-      <Border Grid.Column="1" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="13,7" VerticalAlignment="Center">
-        <CheckBox x:Name="MinimizeToTrayToggle"
-                  Style="{StaticResource ToggleSwitch}"
-                  Content="关闭时缩小到托盘"
-                  IsChecked="True"
-                  ToolTip="开启后点击窗口关闭按钮将缩小到右下角系统托盘并释放内存；可通过托盘右键菜单快速切号或彻底退出"/>
-      </Border>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="GitHubLinkButton" Padding="11,7" MinHeight="36" Margin="0,0,10,0" VerticalAlignment="Center"
+                ToolTip="打开 GitHub 仓库：https://github.com/unisong/agy-auth">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Path Data="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"
+                  Fill="#334155" Width="14" Height="14" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center"/>
+            <TextBlock Text="GitHub" FontSize="12.5" FontWeight="SemiBold" Foreground="#334155" VerticalAlignment="Center"/>
+            <TextBlock Text="↗" FontSize="11.5" Foreground="#64748B" Margin="4,-1,0,0" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+
+        <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="13,7" VerticalAlignment="Center">
+          <CheckBox x:Name="MinimizeToTrayToggle"
+                    Style="{StaticResource ToggleSwitch}"
+                    Content="关闭时缩小到托盘"
+                    IsChecked="True"
+                    ToolTip="开启后点击窗口关闭按钮将缩小到右下角系统托盘并释放内存；可通过托盘右键菜单快速切号或彻底退出"/>
+        </Border>
+      </StackPanel>
     </Grid>
 
     <!-- Row 1: Current Active Credential Hero Card -->
@@ -97,6 +113,25 @@
               </Border>
               <TextBlock x:Name="CurrentCreditText" FontSize="12" FontWeight="SemiBold" Foreground="#047857" VerticalAlignment="Center"/>
               <Button x:Name="CurrentCreditOpenButton" Content="赠金明细 ▸" Style="{StaticResource MiniLinkButton}" Padding="8,2" MinHeight="22" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <!-- Lightweight Inline Subscription 5h & Weekly Quota Strip (Visible only for Subscription profiles) -->
+            <StackPanel x:Name="CurrentQuotaStrip" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,8,0,0" Visibility="Collapsed">
+              <StackPanel x:Name="CurrentQuotaDualPanel" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="5h" FontSize="11.5" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                <Border Width="52" Height="6" CornerRadius="3" Background="#E2E8F0" Margin="0,0,6,0" VerticalAlignment="Center" ClipToBounds="True">
+                  <Border x:Name="Current5hFill" Width="0" HorizontalAlignment="Left" CornerRadius="3" Background="#10B981"/>
+                </Border>
+                <TextBlock x:Name="Current5hText" FontSize="12" FontWeight="Bold" Foreground="#047857" VerticalAlignment="Center"/>
+                <TextBlock Text="·" FontSize="12" Foreground="#94A3B8" Margin="9,0,9,0" VerticalAlignment="Center"/>
+                <TextBlock Text="周" FontSize="11.5" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                <Border Width="52" Height="6" CornerRadius="3" Background="#E2E8F0" Margin="0,0,6,0" VerticalAlignment="Center" ClipToBounds="True">
+                  <Border x:Name="CurrentWeeklyFill" Width="0" HorizontalAlignment="Left" CornerRadius="3" Background="#10B981"/>
+                </Border>
+                <TextBlock x:Name="CurrentWeeklyText" FontSize="12" FontWeight="Bold" Foreground="#047857" VerticalAlignment="Center"/>
+                <TextBlock x:Name="CurrentQuotaResetText" FontSize="11.5" Foreground="#64748B" Margin="9,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="250"/>
+              </StackPanel>
+              <TextBlock x:Name="CurrentQuotaFallbackText" FontSize="12" FontWeight="SemiBold" Foreground="#64748B" VerticalAlignment="Center" Visibility="Collapsed"/>
+              <Button x:Name="CurrentQuotaOpenButton" Content="限额详情 ▸" Style="{StaticResource MiniLinkButton}" Padding="8,2" MinHeight="22" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center"/>
             </StackPanel>
           </StackPanel>
 
@@ -153,14 +188,14 @@
         <Border Grid.Row="0" Background="#F8FAFC" BorderBrush="#EEF2F7" BorderThickness="0,0,0,1" Padding="18,10">
           <Grid>
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="2.4*"/>
-              <ColumnDefinition Width="128"/>
-              <ColumnDefinition Width="2.1*"/>
-              <ColumnDefinition Width="108"/>
+              <ColumnDefinition Width="2.25*"/>
+              <ColumnDefinition Width="118"/>
+              <ColumnDefinition Width="2.5*"/>
+              <ColumnDefinition Width="102"/>
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="账号 / 配置" FontSize="12" FontWeight="SemiBold" Foreground="#64748B"/>
             <TextBlock Grid.Column="1" Text="使用模式" FontSize="12" FontWeight="SemiBold" Foreground="#64748B"/>
-            <TextBlock Grid.Column="2" Text="Cloud 项目 / 权益" FontSize="12" FontWeight="SemiBold" Foreground="#64748B"/>
+            <TextBlock Grid.Column="2" Text="项目 / 额度与限额" FontSize="12" FontWeight="SemiBold" Foreground="#64748B"/>
             <TextBlock Grid.Column="3" Text="状态" FontSize="12" FontWeight="SemiBold" Foreground="#64748B" HorizontalAlignment="Right"/>
           </Grid>
         </Border>
@@ -180,10 +215,10 @@
             <DataTemplate>
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="2.4*"/>
-                  <ColumnDefinition Width="128"/>
-                  <ColumnDefinition Width="2.1*"/>
-                  <ColumnDefinition Width="108"/>
+                  <ColumnDefinition Width="2.25*"/>
+                  <ColumnDefinition Width="118"/>
+                  <ColumnDefinition Width="2.5*"/>
+                  <ColumnDefinition Width="102"/>
                 </Grid.ColumnDefinitions>
 
                 <!-- Col 0: Avatar + Primary Title (Alias or Email) + Subtitle -->
@@ -211,27 +246,71 @@
                   </StackPanel>
                 </Border>
 
-                <!-- Col 2: Cloud Project / Region + Clickable Inline Credit Entry -->
-                <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="{Binding Project}">
-                  <TextBlock Text="{Binding Project}" FontSize="13" Foreground="#334155" TextTrimming="CharacterEllipsis"/>
-                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,0,0">
-                    <TextBlock Text="{Binding Region}" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <!-- Col 2: Cloud Project + Credit Pill OR Subscription 5h & Weekly Quota Pills -->
+                <Grid Grid.Column="2" VerticalAlignment="Center" Margin="0,0,12,0">
+                  <StackPanel Visibility="{Binding CloudPanelVisibility}" VerticalAlignment="Center" ToolTip="{Binding Project}">
+                    <TextBlock Text="{Binding Project}" FontSize="13" Foreground="#334155" TextTrimming="CharacterEllipsis"/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,0,0">
+                      <TextBlock Text="{Binding Region}" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                      <Button Style="{StaticResource CreditPillButton}"
+                              Background="{Binding CreditBadgeBackground}"
+                              BorderBrush="{Binding CreditBadgeBorder}"
+                              Foreground="{Binding CreditBadgeForeground}"
+                              Margin="8,0,0,0"
+                              VerticalAlignment="Center"
+                              Visibility="{Binding CreditBadgeVisibility}"
+                              Tag="{Binding}"
+                              ToolTip="点击直接查看赠金余额、历史消耗与云端账单详情">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding CreditBadgeText}" VerticalAlignment="Center"/>
+                          <TextBlock Text="›" FontSize="12.5" FontWeight="Bold" Margin="4,-1,0,0" Opacity="0.82" VerticalAlignment="Center"/>
+                        </StackPanel>
+                      </Button>
+                    </StackPanel>
+                  </StackPanel>
+
+                  <StackPanel Visibility="{Binding QuotaPanelVisibility}" VerticalAlignment="Center">
                     <Button Style="{StaticResource CreditPillButton}"
-                            Background="{Binding CreditBadgeBackground}"
-                            BorderBrush="{Binding CreditBadgeBorder}"
-                            Foreground="{Binding CreditBadgeForeground}"
-                            Margin="8,0,0,0"
+                            Background="Transparent"
+                            BorderBrush="Transparent"
+                            BorderThickness="0"
+                            Padding="0"
+                            HorizontalAlignment="Left"
                             VerticalAlignment="Center"
-                            Visibility="{Binding CreditBadgeVisibility}"
+                            Visibility="{Binding QuotaButtonVisibility}"
                             Tag="{Binding}"
-                            ToolTip="点击直接查看赠金余额、历史消耗与云端账单详情">
+                            ToolTip="{Binding QuotaTooltip}">
                       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding CreditBadgeText}" VerticalAlignment="Center"/>
-                        <TextBlock Text="›" FontSize="12.5" FontWeight="Bold" Margin="4,-1,0,0" Opacity="0.82" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Visibility="{Binding QuotaDualPillsVisibility}">
+                          <Border Background="{Binding FiveHourBg}" BorderBrush="{Binding FiveHourBorder}" BorderThickness="1" CornerRadius="6" Padding="7,2">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                              <TextBlock Text="5h" FontSize="11" Foreground="{Binding FiveHourFg}" Opacity="0.88" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                              <Border Width="24" Height="4" CornerRadius="2" Background="#CBD5E1" Margin="0,0,5,0" VerticalAlignment="Center" ClipToBounds="True">
+                                <Border Width="{Binding FiveHourBarWidth}" HorizontalAlignment="Left" CornerRadius="2" Background="{Binding FiveHourBarBrush}"/>
+                              </Border>
+                              <TextBlock Text="{Binding FiveHourText}" FontSize="11.5" FontWeight="Bold" Foreground="{Binding FiveHourFg}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                          </Border>
+                          <Border Background="{Binding WeeklyBg}" BorderBrush="{Binding WeeklyBorder}" BorderThickness="1" CornerRadius="6" Padding="7,2" Margin="6,0,0,0">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                              <TextBlock Text="周" FontSize="11" Foreground="{Binding WeeklyFg}" Opacity="0.88" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                              <Border Width="24" Height="4" CornerRadius="2" Background="#CBD5E1" Margin="0,0,5,0" VerticalAlignment="Center" ClipToBounds="True">
+                                <Border Width="{Binding WeeklyBarWidth}" HorizontalAlignment="Left" CornerRadius="2" Background="{Binding WeeklyBarBrush}"/>
+                              </Border>
+                              <TextBlock Text="{Binding WeeklyText}" FontSize="11.5" FontWeight="Bold" Foreground="{Binding WeeklyFg}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                          </Border>
+                        </StackPanel>
+                        <Border Background="{Binding QuotaStateBg}" BorderBrush="{Binding QuotaStateBorder}" BorderThickness="1" CornerRadius="6" Padding="8,2"
+                                Visibility="{Binding QuotaStateBadgeVisibility}">
+                          <TextBlock Text="{Binding QuotaStateText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding QuotaStateFg}" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="›" FontSize="13" FontWeight="Bold" Foreground="#64748B" Margin="5,-1,0,0" VerticalAlignment="Center"/>
                       </StackPanel>
                     </Button>
+                    <TextBlock Text="{Binding QuotaSubtext}" FontSize="11.5" Foreground="{Binding QuotaSubtextFg}" Margin="1,3,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding QuotaTooltip}"/>
                   </StackPanel>
-                </StackPanel>
+                </Grid>
 
                 <!-- Col 3: Status Pill -->
                 <Border Grid.Column="3" Background="{Binding StatusBackground}" CornerRadius="11" Padding="10,4"
@@ -268,7 +347,7 @@
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
         <Button x:Name="EditAliasButton" Content="修改别名" IsEnabled="False" Margin="0,0,8,0"/>
         <Button x:Name="CreditsButton" Content="赠金与消耗" Style="{StaticResource AccentButton}" IsEnabled="False" Margin="0,0,8,0"
-                ToolTip="查看所选 Cloud 账号的赠金余额、历史消耗趋势与云端账单同步"/>
+                ToolTip="查看所选订阅账号的 5h/周限额详情，或所选 Cloud 账号的赠金余额与账单"/>
         <Button x:Name="ShortcutButton" Content="生成一键入口" IsEnabled="False" Margin="0,0,10,0"/>
         <Border Width="1" Height="20" Background="#DCE4F0" Margin="0,0,10,0" VerticalAlignment="Center"/>
         <Button x:Name="RemoveButton" Content="删除配置" Style="{StaticResource DangerButton}" IsEnabled="False"

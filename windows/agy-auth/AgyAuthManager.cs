@@ -301,7 +301,32 @@ namespace AgyAuthManager
         public Brush CreditBadgeForeground { get; set; }
         public Visibility CreditBadgeVisibility { get; set; }
 
-        internal static AccountRowViewModel FromAccount(AccountInfo acc, CloudCreditSummary creditSummary = null)
+        public Visibility CloudPanelVisibility { get; set; }
+        public Visibility QuotaPanelVisibility { get; set; }
+        public Visibility QuotaButtonVisibility { get; set; }
+        public Visibility QuotaDualPillsVisibility { get; set; }
+        public Visibility QuotaStateBadgeVisibility { get; set; }
+        public string FiveHourText { get; set; }
+        public double FiveHourBarWidth { get; set; }
+        public Brush FiveHourBg { get; set; }
+        public Brush FiveHourBorder { get; set; }
+        public Brush FiveHourFg { get; set; }
+        public Brush FiveHourBarBrush { get; set; }
+        public string WeeklyText { get; set; }
+        public double WeeklyBarWidth { get; set; }
+        public Brush WeeklyBg { get; set; }
+        public Brush WeeklyBorder { get; set; }
+        public Brush WeeklyFg { get; set; }
+        public Brush WeeklyBarBrush { get; set; }
+        public string QuotaStateText { get; set; }
+        public Brush QuotaStateBg { get; set; }
+        public Brush QuotaStateBorder { get; set; }
+        public Brush QuotaStateFg { get; set; }
+        public string QuotaSubtext { get; set; }
+        public Brush QuotaSubtextFg { get; set; }
+        public string QuotaTooltip { get; set; }
+
+        internal static AccountRowViewModel FromAccount(AccountInfo acc, CloudCreditSummary creditSummary = null, SubscriptionQuotaSummary quotaSummary = null)
         {
             bool cloud = acc.IsCloud;
             bool hasAlias = !string.IsNullOrWhiteSpace(acc.Alias);
@@ -311,6 +336,7 @@ namespace AgyAuthManager
             string subtitle = hasAlias ? email : "未设置别名";
             string avatarSource = !string.IsNullOrWhiteSpace(email) ? email : title;
             string avatarText = string.IsNullOrEmpty(avatarSource) ? "A" : avatarSource.Substring(0, 1).ToUpperInvariant();
+            var q = quotaSummary ?? new SubscriptionQuotaSummary();
 
             return new AccountRowViewModel
             {
@@ -322,7 +348,7 @@ namespace AgyAuthManager
                 AvatarText = avatarText,
                 AvatarBackground = cloud ? Palette.BlueSoft : Palette.VioletSoft,
                 AvatarForeground = cloud ? Palette.BlueInk : Palette.VioletInk,
-                Mode = cloud ? "Cloud 计费" : "订阅模式",
+                Mode = cloud ? "Cloud 计费" : q.PlanBadgeLabel,
                 ModeBackground = cloud ? Palette.BlueSoft : Palette.VioletSoft,
                 ModeForeground = cloud ? Palette.BlueInk : Palette.VioletInk,
                 Project = cloud ? (acc.ProjectId ?? "") : "Google 账号订阅",
@@ -334,7 +360,31 @@ namespace AgyAuthManager
                 CreditBadgeBackground = creditSummary != null ? creditSummary.RowBadgeBg : Brushes.Transparent,
                 CreditBadgeBorder = creditSummary != null ? creditSummary.RowBadgeBorder : Brushes.Transparent,
                 CreditBadgeForeground = creditSummary != null ? creditSummary.RowBadgeFg : Brushes.Transparent,
-                CreditBadgeVisibility = creditSummary != null ? creditSummary.RowBadgeVisibility : Visibility.Collapsed
+                CreditBadgeVisibility = (cloud && creditSummary != null) ? creditSummary.RowBadgeVisibility : Visibility.Collapsed,
+                CloudPanelVisibility = cloud ? Visibility.Visible : Visibility.Collapsed,
+                QuotaPanelVisibility = cloud ? Visibility.Collapsed : Visibility.Visible,
+                QuotaButtonVisibility = cloud ? Visibility.Collapsed : Visibility.Visible,
+                QuotaDualPillsVisibility = cloud ? Visibility.Collapsed : q.QuotaDualPillsVisibility,
+                QuotaStateBadgeVisibility = cloud ? Visibility.Collapsed : q.QuotaStateBadgeVisibility,
+                FiveHourText = q.FiveHourText,
+                FiveHourBarWidth = q.FiveHourBarWidth,
+                FiveHourBg = q.FiveHourBg,
+                FiveHourBorder = q.FiveHourBorder,
+                FiveHourFg = q.FiveHourFg,
+                FiveHourBarBrush = q.FiveHourBarBrush,
+                WeeklyText = q.WeeklyText,
+                WeeklyBarWidth = q.WeeklyBarWidth,
+                WeeklyBg = q.WeeklyBg,
+                WeeklyBorder = q.WeeklyBorder,
+                WeeklyFg = q.WeeklyFg,
+                WeeklyBarBrush = q.WeeklyBarBrush,
+                QuotaStateText = q.QuotaStateText,
+                QuotaStateBg = q.QuotaStateBg,
+                QuotaStateBorder = q.QuotaStateBorder,
+                QuotaStateFg = q.QuotaStateFg,
+                QuotaSubtext = q.QuotaSubtext,
+                QuotaSubtextFg = q.QuotaSubtextFg,
+                QuotaTooltip = q.QuotaTooltip
             };
         }
     }
@@ -345,6 +395,9 @@ namespace AgyAuthManager
 
     internal sealed class AuthService
     {
+        public const string DefaultAppVersion = "0.5.3";
+        public const string DefaultRepositoryUrl = "https://github.com/unisong/agy-auth";
+
         public readonly string DeploymentRoot;
         public readonly string AuthBinary;
         public readonly string SettingsPath;
@@ -355,6 +408,9 @@ namespace AgyAuthManager
         public string AgyBinary = "";
         public string DesktopBinary = "";
         public bool MinimizeToTray = true;
+        public string AppVersion = DefaultAppVersion;
+        public string AppCommit = "";
+        public string RepositoryUrl = DefaultRepositoryUrl;
 
         private Dictionary<string, object> _rawSettings = new Dictionary<string, object>(StringComparer.Ordinal);
         private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
@@ -373,6 +429,69 @@ namespace AgyAuthManager
             AppIconPath = Path.Combine(deploymentRoot, @"ui\assets\agy-auth.ico");
             TrayIconPath = Path.Combine(deploymentRoot, @"ui\assets\agy-auth-tray.ico");
             LoadSettings();
+            LoadAppMetadata();
+        }
+
+        private void LoadAppMetadata()
+        {
+            string version = "";
+            string commit = "";
+            string repo = "";
+            try
+            {
+                string deployManifest = Path.Combine(DeploymentRoot, "deployment.json");
+                if (File.Exists(deployManifest))
+                {
+                    var d = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(deployManifest, Encoding.UTF8));
+                    if (d != null)
+                    {
+                        version = GetStr(d, "version").Trim();
+                        commit = GetStr(d, "commit").Trim();
+                        repo = GetStr(d, "repository").Trim();
+                    }
+                }
+            }
+            catch { }
+
+            if (string.IsNullOrWhiteSpace(version))
+            {
+                foreach (var pkgCandidate in new[]
+                {
+                    Path.Combine(DeploymentRoot, @"source\package.json"),
+                    Path.GetFullPath(Path.Combine(DeploymentRoot, @"..\..\package.json"))
+                })
+                {
+                    try
+                    {
+                        if (File.Exists(pkgCandidate))
+                        {
+                            var pd = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(pkgCandidate, Encoding.UTF8));
+                            if (pd != null)
+                            {
+                                version = GetStr(pd, "version").Trim();
+                                if (!string.IsNullOrWhiteSpace(version)) break;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            AppVersion = string.IsNullOrWhiteSpace(version) ? DefaultAppVersion : version.TrimStart('v', 'V');
+            AppCommit = commit.Length > 7 ? commit.Substring(0, 7) : commit;
+            string normalizedRepo = NormalizeGitHubUrl(repo);
+            RepositoryUrl = string.IsNullOrWhiteSpace(normalizedRepo) ? DefaultRepositoryUrl : normalizedRepo;
+        }
+
+        public static string NormalizeGitHubUrl(string raw)
+        {
+            string s = (raw ?? "").Trim();
+            if (string.IsNullOrEmpty(s)) return "";
+            if (s.StartsWith("git+", StringComparison.OrdinalIgnoreCase)) s = s.Substring(4);
+            if (s.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) s = s.Substring(0, s.Length - 4);
+            s = s.TrimEnd('/');
+            if (!s.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase)) return "";
+            return s;
         }
 
         public void LoadSettings()
@@ -606,6 +725,32 @@ namespace AgyAuthManager
             args.Add(profileId);
             var data = InvokeAuthJson(args);
             return CloudCreditsStore.ParseCliBillingReport(data);
+        }
+
+        public Dictionary<string, SubscriptionQuotaSnapshot> FetchAllConsumerQuotas()
+        {
+            var data = InvokeAuthJson(new[] { "usage", "--all", "--consumer" });
+            return SubscriptionQuotasStore.ParseBatchCliUsage(data);
+        }
+
+        public SubscriptionQuotaSnapshot FetchSingleSubscriptionQuota(AccountInfo acc)
+        {
+            try
+            {
+                var args = (acc != null && acc.Stored && !string.IsNullOrWhiteSpace(acc.Id))
+                    ? new[] { "usage", acc.Id }
+                    : new[] { "usage" };
+                var data = InvokeAuthJson(args);
+                return SubscriptionQuotasStore.ParseSingleCliUsage(data);
+            }
+            catch (Exception ex)
+            {
+                return new SubscriptionQuotaSnapshot
+                {
+                    UpdatedAt = DateTimeOffset.UtcNow.ToString("O"),
+                    UsageError = SubscriptionQuotasStore.ClassifyCliErrorMessage(ex.Message)
+                };
+            }
         }
 
         public void StartOfficialDesktop()
@@ -918,6 +1063,7 @@ namespace AgyAuthManager
     {
         private readonly AuthService _auth;
         private readonly CloudCreditsStore _creditsStore;
+        private readonly SubscriptionQuotasStore _quotasStore;
         private readonly bool _selfTest;
 
         private Window _mainWindow;
@@ -937,6 +1083,7 @@ namespace AgyAuthManager
         private Button _editAliasBtn;
         private Button _creditsBtn;
         private Button _currentCreditOpenBtn;
+        private Button _currentQuotaOpenBtn;
         private Button[] _allButtons;
 
         private TrayController _tray;
@@ -953,6 +1100,8 @@ namespace AgyAuthManager
         private DispatcherTimer _statusResetTimer;
         private DispatcherTimer _cloudAutoSyncTimer;
         private bool _cloudAutoSyncRunning;
+        private DispatcherTimer _quotaAutoSyncTimer;
+        private bool _quotaAutoSyncRunning;
         private readonly HashSet<string> _warnedAccountIds = new HashSet<string>(StringComparer.Ordinal);
 
         public ManagerApp(AuthService auth, bool selfTest)
@@ -960,6 +1109,7 @@ namespace AgyAuthManager
             _auth = auth;
             _selfTest = selfTest;
             _creditsStore = new CloudCreditsStore(auth.DeploymentRoot, selfTest);
+            _quotasStore = new SubscriptionQuotasStore(auth.DeploymentRoot, selfTest);
             LoadWindowIcons();
         }
 
@@ -991,6 +1141,7 @@ namespace AgyAuthManager
 
         public void CleanupNativeResources()
         {
+            if (_quotaAutoSyncTimer != null) { _quotaAutoSyncTimer.Stop(); _quotaAutoSyncTimer = null; }
             if (_cloudAutoSyncTimer != null) { _cloudAutoSyncTimer.Stop(); _cloudAutoSyncTimer = null; }
             if (_statusResetTimer != null) { _statusResetTimer.Stop(); _statusResetTimer = null; }
             if (_tray != null) { _tray.Dispose(); _tray = null; }
@@ -1037,6 +1188,29 @@ namespace AgyAuthManager
                 brandImage.Source = bmp;
             }
 
+            var versionText = _mainWindow.FindName("AppVersionText") as TextBlock;
+            var versionBadge = _mainWindow.FindName("AppVersionBadge") as FrameworkElement;
+            if (versionText != null) versionText.Text = "v" + _auth.AppVersion;
+            if (versionBadge != null)
+            {
+                versionBadge.ToolTip = string.IsNullOrWhiteSpace(_auth.AppCommit)
+                    ? ("Antigravity 账号切换中心 v" + _auth.AppVersion)
+                    : string.Format("Antigravity 账号切换中心 v{0}（构建 {1}）", _auth.AppVersion, _auth.AppCommit);
+            }
+            var githubBtn = _mainWindow.FindName("GitHubLinkButton") as Button;
+            if (githubBtn != null)
+            {
+                githubBtn.ToolTip = "打开 GitHub 仓库：" + _auth.RepositoryUrl;
+                githubBtn.Click += delegate
+                {
+                    if (_selfTest) return;
+                    string url = AuthService.NormalizeGitHubUrl(_auth.RepositoryUrl);
+                    if (string.IsNullOrEmpty(url)) url = AuthService.DefaultRepositoryUrl;
+                    try { Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true }); }
+                    catch (Exception ex) { MessageBox.Show(_mainWindow, "无法打开浏览器：" + ex.Message, "打开失败", MessageBoxButton.OK, MessageBoxImage.Warning); }
+                };
+            }
+
             _accountList = (ListBox)_mainWindow.FindName("AccountList");
             _minimizeToggle = (CheckBox)_mainWindow.FindName("MinimizeToTrayToggle");
             _filterAll = (RadioButton)_mainWindow.FindName("FilterAll");
@@ -1053,6 +1227,7 @@ namespace AgyAuthManager
             _editAliasBtn = (Button)_mainWindow.FindName("EditAliasButton");
             _creditsBtn = (Button)_mainWindow.FindName("CreditsButton");
             _currentCreditOpenBtn = _mainWindow.FindName("CurrentCreditOpenButton") as Button;
+            _currentQuotaOpenBtn = _mainWindow.FindName("CurrentQuotaOpenButton") as Button;
             _allButtons = new[] { _switchBtn, _previousBtn, _addBtn, _saveBtn, _refreshBtn, _shortcutBtn, _removeBtn, _editAliasBtn, _creditsBtn };
 
             _minimizeToggle.IsChecked = _auth.MinimizeToTray;
@@ -1077,7 +1252,7 @@ namespace AgyAuthManager
             _shortcutBtn.Click += async delegate { await CreateShortcutAsync(); };
             _removeBtn.Click += async delegate { await RemoveSelectedFlowAsync(); };
             _editAliasBtn.Click += delegate { EditSelectedAliasFlow(); };
-            _creditsBtn.Click += delegate { OpenSelectedCloudCredits(); };
+            _creditsBtn.Click += delegate { OpenSelectedAccountDetails(); };
             if (_currentCreditOpenBtn != null)
             {
                 _currentCreditOpenBtn.Click += delegate
@@ -1097,6 +1272,28 @@ namespace AgyAuthManager
                     {
                         e.Handled = true;
                         OpenCloudCreditsForAccount(_latestData.Current);
+                    }
+                };
+            }
+            if (_currentQuotaOpenBtn != null)
+            {
+                _currentQuotaOpenBtn.Click += delegate
+                {
+                    if (_latestData.Current != null && !_latestData.Current.IsCloud)
+                        OpenSubscriptionQuotaForAccount(_latestData.Current);
+                };
+            }
+            var quotaStripPanel = _mainWindow.FindName("CurrentQuotaStrip") as FrameworkElement;
+            if (quotaStripPanel != null)
+            {
+                quotaStripPanel.Cursor = Cursors.Hand;
+                quotaStripPanel.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+                {
+                    if (e.Handled || _busy) return;
+                    if (_latestData.Current != null && !_latestData.Current.IsCloud)
+                    {
+                        e.Handled = true;
+                        OpenSubscriptionQuotaForAccount(_latestData.Current);
                     }
                 };
             }
@@ -1201,6 +1398,7 @@ namespace AgyAuthManager
             if (!_busy && !_selfTest)
             {
                 var _ = RefreshAccountsAsync(showToast: false);
+                var __ = AutoSyncSubscriptionQuotasAsync(force: false);
             }
         }
 
@@ -1222,7 +1420,7 @@ namespace AgyAuthManager
             {
                 var child = VisualTreeHelper.GetChild(root, i);
                 var btn = child as Button;
-                if (btn != null && btn.Tag is AccountRowViewModel) return btn;
+                if (btn != null && btn.Visibility == Visibility.Visible && btn.Tag is AccountRowViewModel) return btn;
                 var nested = FindVisualChildButton(child);
                 if (nested != null) return nested;
             }
@@ -1240,10 +1438,11 @@ namespace AgyAuthManager
                 btn = dep as Button;
             }
             var row = btn != null ? btn.Tag as AccountRowViewModel : null;
-            if (row == null || row.Account == null || !row.Account.IsCloud) return;
+            if (row == null || row.Account == null) return;
             e.Handled = true;
             _accountList.SelectedItem = row;
-            OpenCloudCreditsForAccount(row.Account);
+            if (row.Account.IsCloud) OpenCloudCreditsForAccount(row.Account);
+            else OpenSubscriptionQuotaForAccount(row.Account);
         }
 
         private void OnAccountListRightClick(object sender, MouseButtonEventArgs e)
@@ -1277,6 +1476,12 @@ namespace AgyAuthManager
                 var creditsItem = new MenuItem { Header = "查看赠金余额与历史消耗…" };
                 creditsItem.Click += delegate { OpenCloudCreditsForAccount(row.Account); };
                 menu.Items.Add(creditsItem);
+            }
+            else
+            {
+                var quotaItem = new MenuItem { Header = "查看 5h 与周限额详情…" };
+                quotaItem.Click += delegate { OpenSubscriptionQuotaForAccount(row.Account); };
+                menu.Items.Add(quotaItem);
             }
 
             var aliasItem = new MenuItem { Header = "修改别名", IsEnabled = row.Account.Stored };
@@ -1331,7 +1536,19 @@ namespace AgyAuthManager
                 {
                     var captured = acc;
                     string label = !string.IsNullOrWhiteSpace(acc.Alias) ? acc.Alias : acc.Email;
-                    string tag = acc.IsCloud ? "Cloud" : "订阅";
+                    string tag;
+                    if (acc.IsCloud)
+                    {
+                        var csum = CloudCreditSummary.Compute(_creditsStore.Get(acc.Id), acc);
+                        tag = csum.IsConfigured
+                            ? ("Cloud · 余 " + CloudCreditSummary.FormatCompactMoney(csum.Remaining, csum.Currency))
+                            : "Cloud";
+                    }
+                    else
+                    {
+                        var qsum = SubscriptionQuotaSummary.Compute(_quotasStore.Get(SubscriptionQuotasStore.CacheKey(acc)), acc);
+                        tag = qsum.TrayTag;
+                    }
                     var item = new MenuItem
                     {
                         Header = label,
@@ -1419,7 +1636,8 @@ namespace AgyAuthManager
             _shortcutBtn.IsEnabled = !_busy && selected != null;
             _removeBtn.IsEnabled = !_busy && selected != null && selected.Account.Stored;
             _editAliasBtn.IsEnabled = _removeBtn.IsEnabled;
-            _creditsBtn.IsEnabled = !_busy && selected != null && selected.Account.IsCloud;
+            _creditsBtn.IsEnabled = !_busy && selected != null;
+            _creditsBtn.Content = (selected != null && !selected.Account.IsCloud) ? "限额详情" : "赠金与消耗";
             _previousBtn.IsEnabled = !_busy;
             _addBtn.IsEnabled = !_busy;
             _saveBtn.IsEnabled = !_busy;
@@ -1450,7 +1668,11 @@ namespace AgyAuthManager
             if (_activeFilter == "gcp") filtered = filtered.Where(a => a.IsCloud);
             else if (_activeFilter == "consumer") filtered = filtered.Where(a => !a.IsCloud);
 
-            var rows = filtered.Select(a => AccountRowViewModel.FromAccount(a, a.IsCloud ? CloudCreditSummary.Compute(_creditsStore.Get(a.Id), a) : null)).ToList();
+            var rows = filtered.Select(a => AccountRowViewModel.FromAccount(
+                a,
+                a.IsCloud ? CloudCreditSummary.Compute(_creditsStore.Get(a.Id), a) : null,
+                a.IsCloud ? null : SubscriptionQuotaSummary.Compute(_quotasStore.Get(SubscriptionQuotasStore.CacheKey(a)), a)
+            )).ToList();
             _accountList.ItemsSource = rows;
 
             var match = rows.FirstOrDefault(r => !string.IsNullOrEmpty(selectedId) && string.Equals(r.Account.Id, selectedId, StringComparison.Ordinal))
@@ -1503,6 +1725,14 @@ namespace AgyAuthManager
             var creditStrip = _mainWindow.FindName("CurrentCreditStrip") as UIElement;
             var creditFill = _mainWindow.FindName("CurrentCreditFill") as Border;
             var creditText = _mainWindow.FindName("CurrentCreditText") as TextBlock;
+            var quotaStrip = _mainWindow.FindName("CurrentQuotaStrip") as UIElement;
+            var quotaDualPanel = _mainWindow.FindName("CurrentQuotaDualPanel") as UIElement;
+            var cur5hFill = _mainWindow.FindName("Current5hFill") as Border;
+            var cur5hText = _mainWindow.FindName("Current5hText") as TextBlock;
+            var curWkFill = _mainWindow.FindName("CurrentWeeklyFill") as Border;
+            var curWkText = _mainWindow.FindName("CurrentWeeklyText") as TextBlock;
+            var curResetText = _mainWindow.FindName("CurrentQuotaResetText") as TextBlock;
+            var curFallbackText = _mainWindow.FindName("CurrentQuotaFallbackText") as TextBlock;
 
             if (current == null)
             {
@@ -1519,15 +1749,17 @@ namespace AgyAuthManager
                 onlineDot.Background = Palette.SlateAccent;
                 aliasBadge.Visibility = Visibility.Collapsed;
                 if (creditStrip != null) creditStrip.Visibility = Visibility.Collapsed;
+                if (quotaStrip != null) quotaStrip.Visibility = Visibility.Collapsed;
                 return;
             }
 
             bool cloud = current.IsCloud;
+            var qsum = cloud ? null : SubscriptionQuotaSummary.Compute(_quotasStore.Get(SubscriptionQuotasStore.CacheKey(current)), current);
             emailText.Text = string.IsNullOrWhiteSpace(current.Email) ? "(未知邮箱)" : current.Email;
             projectText.Text = cloud
                 ? ("项目  " + current.ProjectId + "    ·    地区  " + (string.IsNullOrWhiteSpace(current.Region) ? "global" : current.Region))
                 : "使用此 Google 账号的可用订阅权益";
-            modeText.Text = cloud ? "Cloud 按量计费" : "Google 订阅模式";
+            modeText.Text = cloud ? "Cloud 按量计费" : (qsum != null ? qsum.HeroModeLabel : "Google 订阅模式");
             modeText.Foreground = cloud ? Palette.BlueInk : Palette.VioletInk;
             modeBadge.Background = cloud ? Palette.BlueSoft : Palette.VioletSoft;
             modeDot.Fill = cloud ? Palette.BlueAccent : Palette.VioletAccent;
@@ -1572,6 +1804,41 @@ namespace AgyAuthManager
                 }
             }
 
+            if (quotaStrip != null && quotaDualPanel != null && cur5hFill != null && cur5hText != null &&
+                curWkFill != null && curWkText != null && curResetText != null && curFallbackText != null)
+            {
+                if (!cloud && qsum != null)
+                {
+                    quotaStrip.Visibility = Visibility.Visible;
+                    if (qsum.HasWindows)
+                    {
+                        quotaDualPanel.Visibility = Visibility.Visible;
+                        curFallbackText.Visibility = Visibility.Collapsed;
+                        cur5hFill.Width = qsum.HasFiveHour ? (qsum.FiveHourPct <= 0 ? 0.0 : Math.Max(3.0, Math.Round(52.0 * (qsum.FiveHourPct / 100.0), 1))) : 0.0;
+                        cur5hFill.Background = qsum.FiveHourBarBrush;
+                        cur5hText.Text = qsum.FiveHourText;
+                        cur5hText.Foreground = qsum.FiveHourFg;
+                        curWkFill.Width = qsum.HasWeekly ? (qsum.WeeklyPct <= 0 ? 0.0 : Math.Max(3.0, Math.Round(52.0 * (qsum.WeeklyPct / 100.0), 1))) : 0.0;
+                        curWkFill.Background = qsum.WeeklyBarBrush;
+                        curWkText.Text = qsum.WeeklyText;
+                        curWkText.Foreground = qsum.WeeklyFg;
+                        curResetText.Text = qsum.HeroResetSummary;
+                        curResetText.Foreground = (qsum.FiveHourRisk == 2 || qsum.WeeklyRisk == 2) ? Palette.RedInk : Palette.SlateInk;
+                    }
+                    else
+                    {
+                        quotaDualPanel.Visibility = Visibility.Collapsed;
+                        curFallbackText.Visibility = Visibility.Visible;
+                        curFallbackText.Text = qsum.QuotaStateText + " · " + qsum.QuotaSubtext;
+                        curFallbackText.Foreground = qsum.QuotaSubtextFg;
+                    }
+                }
+                else
+                {
+                    quotaStrip.Visibility = Visibility.Collapsed;
+                }
+            }
+
             if (!string.IsNullOrWhiteSpace(current.Alias))
             {
                 aliasText.Text = current.Alias;
@@ -1602,6 +1869,12 @@ namespace AgyAuthManager
                 var csum = CloudCreditSummary.Compute(_creditsStore.Get(_latestData.Current.Id), _latestData.Current);
                 if (csum.IsConfigured)
                     mode = "Cloud · 余 " + CloudCreditSummary.FormatMoney(csum.Remaining, csum.Currency);
+            }
+            else
+            {
+                var qsum = SubscriptionQuotaSummary.Compute(_quotasStore.Get(SubscriptionQuotasStore.CacheKey(_latestData.Current)), _latestData.Current);
+                if (qsum.HasWindows)
+                    mode = "5h " + qsum.FiveHourText + " · 周 " + qsum.WeeklyText;
             }
             string name = !string.IsNullOrWhiteSpace(_latestData.Current.Alias)
                 ? (_latestData.Current.Alias + " · " + _latestData.Current.Email)
@@ -1635,6 +1908,10 @@ namespace AgyAuthManager
                 return;
             }
             await RunAsyncOperation("正在刷新账号列表…", showToast ? "✓ 已刷新本机凭据状态" : null, () => { });
+            if (showToast && !_forceExit)
+            {
+                var _ = AutoSyncSubscriptionQuotasAsync(force: true, showStatus: true);
+            }
         }
 
         private async Task RunAsyncOperation(string busyText, string successToast, Action work)
@@ -1682,6 +1959,10 @@ namespace AgyAuthManager
                 var acc = GetSelectedAccountOrThrow();
                 string label = !string.IsNullOrWhiteSpace(acc.Alias) ? acc.Alias : acc.Email;
                 await RunAsyncOperation("正在切换到 " + label + " 并启动 Antigravity…", "✓ 已切换到 " + label, () => _auth.SwitchProfile(acc.Id));
+                if (!_selfTest && !_forceExit)
+                {
+                    var _ = AutoSyncSubscriptionQuotasAsync(force: false);
+                }
             }
             catch (Exception ex) { ShowError(ex); }
         }
@@ -1689,6 +1970,10 @@ namespace AgyAuthManager
         private async Task SwitchPreviousAsync()
         {
             await RunAsyncOperation("正在切回上个账号并启动 Antigravity…", "✓ 已切回上个账号", () => _auth.SwitchProfile("-"));
+            if (!_selfTest && !_forceExit)
+            {
+                var _ = AutoSyncSubscriptionQuotasAsync(force: false);
+            }
         }
 
         private async Task CreateShortcutAsync()
@@ -1770,6 +2055,10 @@ namespace AgyAuthManager
                     var refreshed = await Task.Run(() => _auth.GetAccounts());
                     SetAccountList(refreshed);
                     SetStatusPill("✓ 已添加账号配置：" + details.Alias, highlightSuccess: true);
+                    if (!details.Cloud && !_forceExit)
+                    {
+                        var _ = AutoSyncSubscriptionQuotasAsync(force: true);
+                    }
                 }
             }
             catch (Exception ex)
@@ -1898,11 +2187,12 @@ namespace AgyAuthManager
             }
         }
 
-        private void OpenSelectedCloudCredits()
+        private void OpenSelectedAccountDetails()
         {
             var row = _accountList.SelectedItem as AccountRowViewModel;
-            if (row == null || !row.Account.IsCloud || _busy) return;
-            OpenCloudCreditsForAccount(row.Account);
+            if (row == null || _busy) return;
+            if (row.Account.IsCloud) OpenCloudCreditsForAccount(row.Account);
+            else OpenSubscriptionQuotaForAccount(row.Account);
         }
 
         private void OpenCloudCreditsForAccount(AccountInfo account)
@@ -1915,6 +2205,91 @@ namespace AgyAuthManager
                 UpdateTrayTooltip();
             });
             dlg.ShowDialog();
+        }
+
+        private void OpenSubscriptionQuotaForAccount(AccountInfo account)
+        {
+            if (account == null || account.IsCloud || _busy) return;
+            var dlg = SubscriptionQuotaUi.BuildQuotaWindow(account, _mainWindow, LoadWindow, _auth, _quotasStore, _selfTest, delegate
+            {
+                ApplyListFilter();
+                UpdateCurrentCard(_latestData.Current);
+                UpdateTrayTooltip();
+            });
+            dlg.ShowDialog();
+        }
+
+        private async Task AutoSyncSubscriptionQuotasAsync(bool force, bool showStatus = false)
+        {
+            if (_selfTest || _quotaAutoSyncRunning || _forceExit) return;
+            var consumerStored = _latestData.Accounts.Where(a => a.Stored && !a.IsCloud).ToList();
+            AccountInfo unstoredLive = (_latestData.Current != null && !_latestData.Current.IsCloud && !_latestData.Current.Stored)
+                ? _latestData.Current
+                : null;
+            if (consumerStored.Count == 0 && unstoredLive == null) return;
+
+            DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
+            bool needStored = consumerStored.Count > 0 && (force || consumerStored.Any(a =>
+                SubscriptionQuotasStore.NeedsRefresh(_quotasStore.Get(SubscriptionQuotasStore.CacheKey(a)), TimeSpan.FromMinutes(3), nowUtc)));
+            bool needLive = unstoredLive != null && (force ||
+                SubscriptionQuotasStore.NeedsRefresh(_quotasStore.Get(SubscriptionQuotasStore.CacheKey(unstoredLive)), TimeSpan.FromMinutes(3), nowUtc));
+            if (!needStored && !needLive) return;
+
+            _quotaAutoSyncRunning = true;
+            if (showStatus && !_busy && !_forceExit)
+                SetStatusPill("正在同步订阅 5h 与周限额…", highlightBusy: true);
+            bool anyUpdated = false;
+            try
+            {
+                var batchUpdates = new Dictionary<string, SubscriptionQuotaSnapshot>(StringComparer.Ordinal);
+                if (needStored)
+                {
+                    try
+                    {
+                        var fetched = await Task.Run(() => _auth.FetchAllConsumerQuotas());
+                        if (fetched != null)
+                        {
+                            foreach (var kv in fetched) batchUpdates[kv.Key] = kv.Value;
+                        }
+                    }
+                    catch { }
+                }
+                if (needLive && !_forceExit)
+                {
+                    try
+                    {
+                        var liveSnap = await Task.Run(() => _auth.FetchSingleSubscriptionQuota(unstoredLive));
+                        if (liveSnap != null)
+                        {
+                            batchUpdates[SubscriptionQuotasStore.CacheKey(unstoredLive)] = liveSnap;
+                        }
+                    }
+                    catch { }
+                }
+
+                if (!_forceExit && batchUpdates.Count > 0)
+                {
+                    _quotasStore.MergeAndSaveBatch(batchUpdates);
+                    anyUpdated = true;
+                    if (_mainWindow != null)
+                    {
+                        ApplyListFilter();
+                        UpdateCurrentCard(_latestData.Current);
+                        UpdateTrayTooltip();
+                    }
+                    if (showStatus && !_busy)
+                        SetStatusPill("✓ 已同步订阅 5h 与周限额", highlightSuccess: true);
+                }
+                else if (showStatus && !_busy && !_forceExit)
+                {
+                    UpdateSelectionState();
+                }
+            }
+            finally
+            {
+                _quotaAutoSyncRunning = false;
+                if (anyUpdated && !_forceExit) Native.TrimMemory(_isHiddenToTray);
+            }
         }
 
         private async Task AutoSyncCloudAccountsAsync(bool staleOnly)
@@ -2091,6 +2466,25 @@ namespace AgyAuthManager
                 idleTrim.Tick += delegate { idleTrim.Stop(); Native.TrimMemory(true); };
                 idleTrim.Start();
 
+                // Background Subscription 5h/weekly quota sync (fast startup check + 5-min visible-only refresh)
+                var quotaStartupSync = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
+                quotaStartupSync.Tick += delegate
+                {
+                    quotaStartupSync.Stop();
+                    var _ = AutoSyncSubscriptionQuotasAsync(force: false);
+                };
+                quotaStartupSync.Start();
+
+                _quotaAutoSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
+                _quotaAutoSyncTimer.Tick += delegate
+                {
+                    if (!_isHiddenToTray)
+                    {
+                        var _ = AutoSyncSubscriptionQuotasAsync(force: false);
+                    }
+                };
+                _quotaAutoSyncTimer.Start();
+
                 // Background Cloud billing auto-sync (delayed startup check + hourly refresh)
                 var startupSync = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
                 startupSync.Tick += delegate
@@ -2179,6 +2573,42 @@ namespace AgyAuthManager
                 }
             });
 
+            // Seed in-memory synthetic Subscription 5h & weekly quota for preview & verification (never touches disk)
+            DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
+            string demo5hReset = nowUtc.AddHours(4).AddMinutes(25).ToString("O");
+            string demoWkReset = nowUtc.AddDays(5).AddHours(11).ToString("O");
+            _quotasStore.Set(proAcc.Id, new SubscriptionQuotaSnapshot
+            {
+                UpdatedAt = nowUtc.ToString("O"),
+                Plan = "Pro",
+                Description = "Within each group, models share a weekly limit and a 5-hour limit.",
+                FiveHour = new QuotaWindowInfo { RemainingPercent = 62, ResetsAt = demo5hReset, Group = "Gemini Models" },
+                Weekly = new QuotaWindowInfo { RemainingPercent = 48, ResetsAt = demoWkReset, Group = "Gemini Models" },
+                Groups = new List<QuotaGroupInfo>
+                {
+                    new QuotaGroupInfo
+                    {
+                        Name = "Gemini Models",
+                        Description = "Gemini Pro / Flash models share 5-hour and weekly quotas.",
+                        Buckets = new List<QuotaBucketInfo>
+                        {
+                            new QuotaBucketInfo { Id = "gemini-5h", Name = "Five Hour Limit Remaining", Window = "5h", RemainingPercent = 62, ResetTime = demo5hReset },
+                            new QuotaBucketInfo { Id = "gemini-weekly", Name = "Weekly Limit Remaining", Window = "weekly", RemainingPercent = 48, ResetTime = demoWkReset }
+                        }
+                    },
+                    new QuotaGroupInfo
+                    {
+                        Name = "Claude and GPT models",
+                        Description = "Third-party models share an independent 5-hour and weekly quota.",
+                        Buckets = new List<QuotaBucketInfo>
+                        {
+                            new QuotaBucketInfo { Id = "3p-5h", Name = "Five Hour Limit Remaining", Window = "5h", RemainingPercent = 100, ResetTime = "" },
+                            new QuotaBucketInfo { Id = "3p-weekly", Name = "Weekly Limit Remaining", Window = "weekly", RemainingPercent = 100, ResetTime = "" }
+                        }
+                    }
+                }
+            });
+
             Action<Window> showOffscreen = w =>
             {
                 w.ShowInTaskbar = false;
@@ -2216,6 +2646,13 @@ namespace AgyAuthManager
             {
                 if (_accountList == null || _allButtons.Length != 9 || _minimizeToggle == null || _creditsBtn == null)
                     throw new InvalidOperationException("界面组件检查失败。");
+                var verBlock = _mainWindow.FindName("AppVersionText") as TextBlock;
+                var ghBtn = _mainWindow.FindName("GitHubLinkButton") as Button;
+                if (verBlock == null || string.IsNullOrWhiteSpace(verBlock.Text) || !verBlock.Text.StartsWith("v", StringComparison.Ordinal))
+                    throw new InvalidOperationException("主界面版本号展示缺失或格式无效。");
+                if (ghBtn == null || !ghBtn.IsEnabled || !_auth.RepositoryUrl.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("主界面 GitHub 仓库直达链接按钮检查失败。");
+                ghBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
                 showOffscreen(_mainWindow);
                 SetAccountList(_auth.GetAccounts());
@@ -2252,8 +2689,73 @@ namespace AgyAuthManager
                 _filterAll.IsChecked = true;
                 if (_accountList.Items.Count != 2) throw new InvalidOperationException("全部模式筛选检查失败。");
 
-                // Verify Cloud Credits button disables for subscription account and enables for Cloud account
-                if (_creditsBtn.IsEnabled) throw new InvalidOperationException("选中订阅账号时不应启用赠金与消耗按钮。");
+                // Verify Details button adapts for subscription account ("限额详情") and Cloud account ("赠金与消耗")
+                if (!_creditsBtn.IsEnabled || Convert.ToString(_creditsBtn.Content) != "限额详情")
+                    throw new InvalidOperationException("选中订阅账号时未启用并切换为限额详情按钮。");
+
+                // Verify direct click on inline Subscription 5h/Weekly quota pill opens SubscriptionQuota detail window
+                _accountList.UpdateLayout();
+                var proItemContainer = _accountList.ItemContainerGenerator.ContainerFromIndex(1) as DependencyObject;
+                Button rowQuotaBtn = FindVisualChildButton(proItemContainer);
+                if (rowQuotaBtn == null || !(rowQuotaBtn.Tag is AccountRowViewModel))
+                    throw new InvalidOperationException("未找到订阅账号行内嵌的可点击限额入口按钮。");
+                bool pillOpenedQuota = false;
+                var qt = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
+                qt.Tick += delegate
+                {
+                    qt.Stop();
+                    var dlg = _mainWindow.OwnedWindows.Count > 0 ? _mainWindow.OwnedWindows[0] : null;
+                    if (dlg != null)
+                    {
+                        pillOpenedQuota = dlg.FindName("Kpi5hValue") != null && dlg.FindName("KpiWeeklyValue") != null;
+                        dlg.Close();
+                    }
+                };
+                qt.Start();
+                rowQuotaBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                qt.Stop();
+                if (!pillOpenedQuota || _accountList.SelectedIndex != 1)
+                    throw new InvalidOperationException("点击行内订阅限额入口未直接打开 5h/周限额详情窗口。");
+
+                var quotaPreview = SubscriptionQuotaUi.BuildQuotaWindow(proAcc, _mainWindow, LoadWindow, _auth, _quotasStore, true, null);
+                try
+                {
+                    showOffscreen(quotaPreview);
+                    exportPreview(quotaPreview, "ui-check-SubscriptionQuota.png", 1.5);
+                }
+                finally { quotaPreview.Close(); }
+
+                // Verify SubscriptionQuotaSummary risk tiers, countdowns, and MergeSnapshot resilience
+                var qRefNow = new DateTimeOffset(2026, 12, 16, 0, 0, 0, TimeSpan.Zero);
+                var qTestSnap = new SubscriptionQuotaSnapshot
+                {
+                    UpdatedAt = qRefNow.ToString("O"),
+                    Plan = "Pro",
+                    FiveHour = new QuotaWindowInfo { RemainingPercent = 0, ResetsAt = qRefNow.AddHours(3).AddMinutes(45).ToString("O"), Group = "Gemini Models" },
+                    Weekly = new QuotaWindowInfo { RemainingPercent = 20, ResetsAt = qRefNow.AddDays(2).AddHours(5).ToString("O"), Group = "Gemini Models" }
+                };
+                var qTestSum = SubscriptionQuotaSummary.Compute(qTestSnap, proAcc, qRefNow);
+                if (!qTestSum.HasWindows || qTestSum.FiveHourRisk != 2 || qTestSum.WeeklyRisk != 1 ||
+                    qTestSum.FiveHourResetShort != "3h45m" || qTestSum.WeeklyResetShort != "2天5h" ||
+                    qTestSum.PlanBadgeLabel != "Pro 订阅")
+                    throw new InvalidOperationException("订阅限额风险等级或重置倒计时计算失败。");
+
+                var qTransientMerged = SubscriptionQuotasStore.MergeSnapshot(qTestSnap, new SubscriptionQuotaSnapshot
+                {
+                    UpdatedAt = qRefNow.AddMinutes(5).ToString("O"),
+                    UsageError = "network"
+                });
+                if (!string.IsNullOrEmpty(qTransientMerged.UsageError) || qTransientMerged.Weekly == null ||
+                    qTransientMerged.Weekly.RemainingPercent != 20 || string.IsNullOrWhiteSpace(qTransientMerged.LastError))
+                    throw new InvalidOperationException("订阅限额瞬态网络失败未保留缓存数据。");
+
+                var qForbiddenMerged = SubscriptionQuotasStore.MergeSnapshot(qTestSnap, new SubscriptionQuotaSnapshot
+                {
+                    UpdatedAt = qRefNow.AddMinutes(5).ToString("O"),
+                    UsageError = "forbidden"
+                });
+                if (qForbiddenMerged.UsageError != "forbidden" || qForbiddenMerged.FiveHour != null || qForbiddenMerged.Weekly != null)
+                    throw new InvalidOperationException("订阅限额 403 权限变更未正确更新状态。");
 
                 // Verify direct click on inline CreditPillButton opens dashboard even while another row is selected
                 _accountList.UpdateLayout();
@@ -2279,7 +2781,8 @@ namespace AgyAuthManager
                 if (!pillOpenedDashboard || _accountList.SelectedIndex != 0)
                     throw new InvalidOperationException("点击行内赠金余额入口未直接打开详情窗口。");
 
-                if (!_creditsBtn.IsEnabled) throw new InvalidOperationException("选中 Cloud 账号时未启用赠金与消耗按钮。");
+                if (!_creditsBtn.IsEnabled || Convert.ToString(_creditsBtn.Content) != "赠金与消耗")
+                    throw new InvalidOperationException("选中 Cloud 账号时未启用赠金与消耗按钮。");
                 var creditsPreview = CloudCreditsUi.BuildDashboardWindow(cloudAcc, _mainWindow, LoadWindow, _auth, _creditsStore, true, null);
                 try
                 {

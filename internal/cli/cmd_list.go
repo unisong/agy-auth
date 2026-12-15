@@ -40,7 +40,7 @@ func (a *App) cmdList(args []string) int {
 		if *noUsage {
 			return a.usageFor("list", "list --all cannot be combined with --no-usage")
 		}
-		return a.cmdUsageAll()
+		return a.cmdUsageAll(false)
 	}
 
 	reg, err := a.Store.Load()

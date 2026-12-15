@@ -29,7 +29,10 @@ type Group struct {
 }
 
 type Groups struct {
+	Plan        string    `json:"plan,omitempty"`
 	Description string    `json:"description,omitempty"`
+	FiveHour    *Window   `json:"five_hour,omitempty"`
+	Weekly      *Window   `json:"weekly,omitempty"`
 	Groups      []Group   `json:"groups"`
 	UpdatedAt   time.Time `json:"updated_at"`
 	Stale       bool      `json:"stale,omitempty"`
@@ -44,7 +47,7 @@ func (c *Client) FetchGroups(ctx context.Context, token *agy.TokenFile) (Groups,
 	if err != nil {
 		return Groups{}, err
 	}
-	project, _, err := c.loadCodeAssist(ctx, accessToken, token)
+	project, assist, err := c.loadCodeAssist(ctx, accessToken, token)
 	if err != nil {
 		return Groups{}, err
 	}
@@ -57,7 +60,14 @@ func (c *Client) FetchGroups(ctx context.Context, token *agy.TokenFile) (Groups,
 		return Groups{}, statusError(status)
 	}
 
-	return groupsFromSummary(summary, c.now().UTC()), nil
+	now := c.now().UTC()
+	groups := groupsFromSummary(summary, now)
+	groups.Plan = planLabelForToken(assist, token)
+	var snap Snapshot
+	applySummary(&snap, summary)
+	groups.FiveHour = snap.FiveHour
+	groups.Weekly = snap.Weekly
+	return groups, nil
 }
 
 func groupsFromSummary(summary quotaSummaryResponse, now time.Time) Groups {

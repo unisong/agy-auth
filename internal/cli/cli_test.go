@@ -2652,6 +2652,72 @@ func TestUsageCommandAllFetchFailure(t *testing.T) {
 	}
 }
 
+func TestUsageCommandAllConsumerFilterAndSummary(t *testing.T) {
+	env := newTestEnv(t, true)
+	app, _, errOut := env.app("")
+	if code := app.Run([]string{"add", "--alias", "sub-pro"}); code != 0 {
+		t.Fatalf("add consumer exit = %d, stderr = %s", code, errOut)
+	}
+	cloudPath := filepath.Join(env.dir, "cloud.json")
+	if err := os.WriteFile(cloudPath, makeCLIToken(t, "cloud@example.com", "subject-cloud", "refresh-cloud"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app, _, errOut = env.app("")
+	if code := app.Run([]string{"import", cloudPath, "--alias", "cloud-paygo", "--gcp", "--project", "demo-proj", "--region", "global"}); code != 0 {
+		t.Fatalf("import gcp exit = %d, stderr = %s", code, errOut)
+	}
+
+	// Reject --consumer without --all
+	app, out, _ := env.app("")
+	app.UsageGroups = &testGroupsProvider{groups: usageGroups()}
+	if code := app.Run([]string{"usage", "--consumer", "--json"}); code != 2 {
+		t.Fatalf("usage --consumer exit = %d", code)
+	}
+	envelope := decodeTestEnvelope(t, out)
+	if envelope.Error == nil || envelope.Error.Code != "usage" {
+		t.Errorf("error = %+v", envelope.Error)
+	}
+
+	// Query --all --consumer --json: must skip gcp account and include plan/five_hour/weekly
+	groups := usageGroups()
+	groups.Plan = "Pro"
+	fhReset := testNow.Add(3 * time.Hour)
+	wkReset := testNow.Add(72 * time.Hour)
+	groups.FiveHour = &usage.Window{RemainingPercent: 100, ResetsAt: &fhReset, Group: "Gemini Models"}
+	groups.Weekly = &usage.Window{RemainingPercent: 58, ResetsAt: &wkReset, Group: "Gemini Models"}
+	provider := &testGroupsProvider{groups: groups}
+
+	app, out, errOut = env.app("")
+	app.UsageGroups = provider
+	if code := app.Run([]string{"usage", "--all", "--consumer", "--json"}); code != 0 {
+		t.Fatalf("usage --all --consumer json exit = %d, stderr = %s", code, errOut)
+	}
+	if provider.callCount() != 1 {
+		t.Errorf("provider calls = %d, want 1 (gcp skipped)", provider.callCount())
+	}
+	envelope = decodeTestEnvelope(t, out)
+	var payload struct {
+		Accounts []struct {
+			Alias      string        `json:"alias"`
+			AuthMethod string        `json:"auth_method"`
+			Plan       string        `json:"plan"`
+			FiveHour   *usage.Window `json:"five_hour"`
+			Weekly     *usage.Window `json:"weekly"`
+			Groups     []usage.Group `json:"groups"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal(envelope.Data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Accounts) != 1 || payload.Accounts[0].Alias != "sub-pro" {
+		t.Fatalf("accounts = %+v", payload.Accounts)
+	}
+	got := payload.Accounts[0]
+	if got.Plan != "Pro" || got.FiveHour == nil || got.FiveHour.RemainingPercent != 100 || got.Weekly == nil || got.Weekly.RemainingPercent != 58 || len(got.Groups) != 2 {
+		t.Errorf("unexpected consumer summary: %+v", got)
+	}
+}
+
 func TestUsageCommand(t *testing.T) {
 	env := newTestEnv(t, true)
 	app, _, errOut := env.app("")
