@@ -19,7 +19,8 @@ function Invoke-SourceGit([string[]]$Arguments) {
 
 try {
     $origin = (Invoke-SourceGit @('remote','get-url','origin') | Select-Object -First 1).Trim()
-    if ($origin.TrimEnd('/') -ne 'https://github.com/unisong/agy-auth.git') { throw '源码 origin 与你的 fork 不一致，更新停止。' }
+    $normalizedOrigin = ($origin.TrimEnd('/')) -replace '\.git$',''
+    if (!$normalizedOrigin.Equals('https://github.com/unisong/agy-auth', [StringComparison]::OrdinalIgnoreCase)) { throw '源码 origin 与 https://github.com/unisong/agy-auth 不一致，更新停止。' }
     $branch = (Invoke-SourceGit @('branch','--show-current') | Select-Object -First 1).Trim()
     if ($branch -ne 'main') { throw '当前不是 main 分支，更新停止。' }
     & $git -C $repo diff --quiet HEAD --
@@ -57,6 +58,7 @@ try {
 
     $syncScript = Join-Path $repo 'windows\Sync-Deployment.ps1'
     if (Test-Path -LiteralPath $syncScript -PathType Leaf) {
+        $global:LASTEXITCODE = 0
         & $syncScript -DeployRoot $root
         if ($LASTEXITCODE -ne 0) { throw 'Windows 界面或启动器同步失败。' }
     }

@@ -2,7 +2,8 @@
 param(
     [string]$DeployRoot,
     [switch]$SkipShortcuts,
-    [switch]$SkipSelfTest
+    [switch]$SkipSelfTest,
+    [switch]$KeepPreviews
 )
 
 $ErrorActionPreference = 'Stop'
@@ -115,10 +116,42 @@ if (Test-Path -LiteralPath (Join-Path $deployLauncher 'Build-Launcher.ps1') -Pat
     if ($LASTEXITCODE -ne 0) { throw '启动器编译失败。' }
 }
 
+if ($isSplitDeploy) {
+    try {
+        $pkgPath = Join-Path $repoRoot 'package.json'
+        $pkgVer = if (Test-Path -LiteralPath $pkgPath -PathType Leaf) { (Get-Content -LiteralPath $pkgPath -Raw | ConvertFrom-Json).version } else { '1.0.1' }
+        $gitCmd = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue
+        $repoUrl = 'https://github.com/unisong/agy-auth.git'
+        $headCommit = ''
+        if ($gitCmd -and (Test-Path -LiteralPath (Join-Path $repoRoot '.git'))) {
+            $rawUrl = @(& $gitCmd.Source -C $repoRoot remote get-url origin 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $rawUrl.Count -gt 0 -and $rawUrl[0]) { $repoUrl = $rawUrl[0].Trim() }
+            $rawSha = @(& $gitCmd.Source -C $repoRoot rev-parse HEAD 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $rawSha.Count -gt 0 -and $rawSha[0]) { $headCommit = $rawSha[0].Trim() }
+        }
+        $cliExe = Join-Path $deployAgy 'bin\agy-auth.exe'
+        $cliHash = if (Test-Path -LiteralPath $cliExe -PathType Leaf) { (Get-FileHash -LiteralPath $cliExe -Algorithm SHA256).Hash } else { '' }
+        $manifest = [ordered]@{
+            repository    = $repoUrl
+            commit        = $headCommit
+            version       = $pkgVer
+            binary_sha256 = $cliHash
+            updated_at    = [DateTimeOffset]::Now.ToString('o')
+        }
+        [IO.File]::WriteAllText((Join-Path $deployAgy 'deployment.json'), ($manifest | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
+    } catch {
+    } finally {
+        $global:LASTEXITCODE = 0
+    }
+}
+
 if (!$SkipSelfTest) {
     Write-Host '正在运行新版账号管理界面自检…'
     & (Join-Path $deployAgy 'Account-Manager.ps1') -SelfTest
     if ($LASTEXITCODE -ne 0) { throw '账号管理界面自检未通过。' }
+    if (!$KeepPreviews) {
+        Get-ChildItem -LiteralPath $deployAgy -Filter 'ui-check*.png' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    }
 }
 
 if (!$SkipShortcuts) {
@@ -168,35 +201,10 @@ if (!$SkipShortcuts) {
     }
 }
 
-if ($isSplitDeploy) {
-    try {
-        $pkgPath = Join-Path $repoRoot 'package.json'
-        $pkgVer = if (Test-Path -LiteralPath $pkgPath -PathType Leaf) { (Get-Content -LiteralPath $pkgPath -Raw | ConvertFrom-Json).version } else { '1.0.0' }
-        $gitCmd = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue
-        $repoUrl = 'https://github.com/unisong/agy-auth.git'
-        $headCommit = ''
-        if ($gitCmd) {
-            $u = (& $gitCmd.Source -C $repoRoot remote get-url origin 2>$null | Select-Object -First 1)
-            if ($u) { $repoUrl = $u.Trim() }
-            $c = (& $gitCmd.Source -C $repoRoot rev-parse HEAD 2>$null | Select-Object -First 1)
-            if ($c) { $headCommit = $c.Trim() }
-        }
-        $cliExe = Join-Path $deployAgy 'bin\agy-auth.exe'
-        $cliHash = if (Test-Path -LiteralPath $cliExe -PathType Leaf) { (Get-FileHash -LiteralPath $cliExe -Algorithm SHA256).Hash } else { '' }
-        $manifest = [ordered]@{
-            repository    = $repoUrl
-            commit        = $headCommit
-            version       = $pkgVer
-            binary_sha256 = $cliHash
-            updated_at    = [DateTimeOffset]::Now.ToString('o')
-        }
-        [IO.File]::WriteAllText((Join-Path $deployAgy 'deployment.json'), ($manifest | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
-    } catch { }
-}
-
 $runningMgr = @(Get-Process -Name 'AgyAuthManager' -ErrorAction SilentlyContinue)
 if ($runningMgr.Count -gt 0) {
     Write-Host '提示：检测到账号管理窗口正在运行，关闭（或从系统托盘右键退出）后重新打开即可使用新版本。'
 }
 
+$global:LASTEXITCODE = 0
 Write-Output 'WINDOWS_DEPLOYMENT_SYNC_OK'

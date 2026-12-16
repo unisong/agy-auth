@@ -9,6 +9,10 @@ foreach ($script in @('agy-auth\Account-Manager.ps1','agy-auth\Verify-WindowStat
     & $ps @arguments
     if ($LASTEXITCODE) { throw "Verification failed: $script" }
 }
+Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'agy-auth') -Filter 'ui-check*.png' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+$global:LASTEXITCODE = 0
+& (Join-Path $PSScriptRoot 'Sync-Deployment.ps1') -DeployRoot (Join-Path $PSScriptRoot 'agy-auth') -SkipShortcuts
+if ($LASTEXITCODE -ne 0) { throw "Sync-Deployment leaked non-zero LASTEXITCODE ($LASTEXITCODE)." }
 & (Join-Path $PSScriptRoot 'launcher\Build-Launcher.ps1')
 $quiet = Start-Process -FilePath (Join-Path $PSScriptRoot 'launcher\AntigravityLauncher.exe') -ArgumentList 'self-test' -WindowStyle Hidden -PassThru
 if (!$quiet.WaitForExit(15000) -or $quiet.ExitCode -ne 0) { throw 'Windowless launch verification failed.' }

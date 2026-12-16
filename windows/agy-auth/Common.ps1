@@ -2,7 +2,12 @@
 $script:DeploymentRoot = $PSScriptRoot
 $script:SourceRoot = Join-Path $PSScriptRoot 'source'
 if (!(Test-Path -LiteralPath (Join-Path $script:SourceRoot 'go.mod'))) { $script:SourceRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..')) }
-$script:Settings = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'settings.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$settingsFile = Join-Path $PSScriptRoot 'settings.json'
+if (Test-Path -LiteralPath $settingsFile -PathType Leaf) {
+    $script:Settings = Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+} else {
+    $script:Settings = [pscustomobject]@{ agyBinary = ''; desktopBinary = ''; minimizeToTray = $true }
+}
 $script:AuthBinary = Join-Path $PSScriptRoot 'bin\agy-auth.exe'
 $env:AGY_AUTH_HOME = Join-Path $PSScriptRoot 'private\accounts'
 $env:AGY_AUTH_AGY_PATH = $script:Settings.agyBinary

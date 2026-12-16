@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-16
+
+### Fixed
+
+- 修复 `Sync-Deployment.ps1` 在 Windows PowerShell 5.1 中将 `git.exe` 直接管道至 `Select-Object -First 1` 时触发管道提前终止、导致 `$LASTEXITCODE` 泄漏为 `-1`，进而令 `Update-AgyAuth.ps1` 在自检通过后误报“Windows 界面或启动器同步失败”的问题。
+- 在 `Sync-Deployment.ps1` 中将 `deployment.json` 写入提前至自检前、自动清理自检临时预览图，并在 `Verify.ps1` 中新增进程内 `$LASTEXITCODE` 回归校验。
+- 兼容无 `.git` 后缀的 `origin` 仓库地址校验（`Update-AgyAuth.ps1`）及首次尚未创建 `settings.json` 时的隔离验证回退（`Common.ps1`）。
+
 ## [1.0.0] - 2026-12-16
 
 本项目转为个人独立维护，从 `v1.0.0` 基线开始独立迭代（源自上游 `fikrilal/agy-auth` `v0.5.3`，不再与上游版本号绑定）。
