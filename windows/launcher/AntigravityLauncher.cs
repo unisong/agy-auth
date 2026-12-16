@@ -57,7 +57,7 @@ internal static class AntigravityLauncher
                     else throw new ArgumentException("不支持的启动参数：" + args[i]);
                 }
             }
-            if (mode == "manager")
+            if (mode == "manager" || (mode == "update-auth" && string.IsNullOrEmpty(extra)))
             {
                 string nativeManager = Path.Combine(root, @"agy-auth\bin\AgyAuthManager.exe");
                 if (File.Exists(nativeManager))
@@ -66,6 +66,7 @@ internal static class AntigravityLauncher
                     Process.Start(new ProcessStartInfo
                     {
                         FileName = nativeManager,
+                        Arguments = mode == "update-auth" ? "--check-update" : "",
                         WorkingDirectory = Path.GetDirectoryName(Path.GetDirectoryName(nativeManager)),
                         UseShellExecute = true
                     });

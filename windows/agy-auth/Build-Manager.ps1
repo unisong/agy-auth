@@ -5,6 +5,7 @@ $wpf = Join-Path $fw 'WPF'
 $src = Join-Path $PSScriptRoot 'AgyAuthManager.cs'
 $creditsSrc = Join-Path $PSScriptRoot 'CloudCredits.cs'
 $quotaSrc = Join-Path $PSScriptRoot 'SubscriptionQuotas.cs'
+$updaterSrc = Join-Path $PSScriptRoot 'AppUpdater.cs'
 $icon = Join-Path $PSScriptRoot 'ui\assets\agy-auth.ico'
 $manifest = Join-Path $PSScriptRoot 'ui\assets\AgyAuthManager.manifest'
 $binDir = Join-Path $PSScriptRoot 'bin'
@@ -21,6 +22,8 @@ $argsList = @(
     '/utf8output',
     '/reference:System.dll',
     '/reference:System.Core.dll',
+    '/reference:System.IO.Compression.dll',
+    '/reference:System.IO.Compression.FileSystem.dll',
     '/reference:System.Web.Extensions.dll',
     '/reference:System.Xaml.dll',
     ('/reference:' + (Join-Path $wpf 'PresentationFramework.dll')),
@@ -33,6 +36,7 @@ if (Test-Path -LiteralPath $manifest -PathType Leaf) { $argsList += ('/win32mani
 $argsList += $src
 if (Test-Path -LiteralPath $creditsSrc -PathType Leaf) { $argsList += $creditsSrc }
 if (Test-Path -LiteralPath $quotaSrc -PathType Leaf) { $argsList += $quotaSrc }
+if (Test-Path -LiteralPath $updaterSrc -PathType Leaf) { $argsList += $updaterSrc }
 
 & $compiler @argsList
 if ($LASTEXITCODE -ne 0) { throw 'AgyAuthManager build failed.' }

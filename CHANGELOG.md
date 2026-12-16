@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-16
+
+### Added
+
+- **主界面内置在线检查更新与自动无感安装**：在 `AgyAuthManager` 主界面顶部新增“检查更新”按钮（同时支持点击版本徽章及系统托盘右键菜单触发），启动后静默检测 GitHub 最新 Release；发现新版本后一键流式下载便携更新包、强制校验 `SHA256SUMS.txt`、预检新版本自检、通过 Windows NTFS 运行中重命名替换组件（完整保留 `private/`、`settings.json` 与 `ui-state.json`）并在原窗口位置无感重启至新版本，不再需要单独维护外部更新工具、Git 或 Go 工具链。
+- 兼容旧版 `Update Tool.lnk` 与 `一键更新工具.cmd`，统一路由至主应用内置在线检查更新。
+
 ## [1.0.1] - 2026-12-16
 
 ### Fixed

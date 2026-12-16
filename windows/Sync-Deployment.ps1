@@ -48,6 +48,7 @@ if ($isSplitDeploy) {
         'AgyAuthManager.cs',
         'CloudCredits.cs',
         'SubscriptionQuotas.cs',
+        'AppUpdater.cs',
         'Build-Manager.ps1',
         'Account-Manager.ps1',
         'Common.ps1',
@@ -119,7 +120,7 @@ if (Test-Path -LiteralPath (Join-Path $deployLauncher 'Build-Launcher.ps1') -Pat
 if ($isSplitDeploy) {
     try {
         $pkgPath = Join-Path $repoRoot 'package.json'
-        $pkgVer = if (Test-Path -LiteralPath $pkgPath -PathType Leaf) { (Get-Content -LiteralPath $pkgPath -Raw | ConvertFrom-Json).version } else { '1.0.1' }
+        $pkgVer = if (Test-Path -LiteralPath $pkgPath -PathType Leaf) { (Get-Content -LiteralPath $pkgPath -Raw | ConvertFrom-Json).version } else { '1.0.2' }
         $gitCmd = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue
         $repoUrl = 'https://github.com/unisong/agy-auth.git'
         $headCommit = ''

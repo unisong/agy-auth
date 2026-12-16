@@ -395,7 +395,7 @@ namespace AgyAuthManager
 
     internal sealed class AuthService
     {
-        public const string DefaultAppVersion = "1.0.1";
+        public const string DefaultAppVersion = "1.0.2";
         public const string DefaultRepositoryUrl = "https://github.com/unisong/agy-auth";
 
         public readonly string DeploymentRoot;
@@ -1084,6 +1084,8 @@ namespace AgyAuthManager
         private Button _creditsBtn;
         private Button _currentCreditOpenBtn;
         private Button _currentQuotaOpenBtn;
+        private Button _checkUpdateBtn;
+        private TextBlock _checkUpdateText;
         private Button[] _allButtons;
 
         private TrayController _tray;
@@ -1102,12 +1104,19 @@ namespace AgyAuthManager
         private bool _cloudAutoSyncRunning;
         private DispatcherTimer _quotaAutoSyncTimer;
         private bool _quotaAutoSyncRunning;
+        private DispatcherTimer _updateAutoCheckTimer;
+        private bool _updateRunning;
+        private OnlineReleaseInfo _availableRelease;
+        private readonly string _updatedToVersion;
+        private readonly bool _checkUpdateOnStart;
         private readonly HashSet<string> _warnedAccountIds = new HashSet<string>(StringComparer.Ordinal);
 
-        public ManagerApp(AuthService auth, bool selfTest)
+        public ManagerApp(AuthService auth, bool selfTest, string updatedToVersion = "", bool checkUpdateOnStart = false)
         {
             _auth = auth;
             _selfTest = selfTest;
+            _updatedToVersion = (updatedToVersion ?? "").Trim();
+            _checkUpdateOnStart = checkUpdateOnStart;
             _creditsStore = new CloudCreditsStore(auth.DeploymentRoot, selfTest);
             _quotasStore = new SubscriptionQuotasStore(auth.DeploymentRoot, selfTest);
             LoadWindowIcons();
@@ -1141,6 +1150,7 @@ namespace AgyAuthManager
 
         public void CleanupNativeResources()
         {
+            if (_updateAutoCheckTimer != null) { _updateAutoCheckTimer.Stop(); _updateAutoCheckTimer = null; }
             if (_quotaAutoSyncTimer != null) { _quotaAutoSyncTimer.Stop(); _quotaAutoSyncTimer = null; }
             if (_cloudAutoSyncTimer != null) { _cloudAutoSyncTimer.Stop(); _cloudAutoSyncTimer = null; }
             if (_statusResetTimer != null) { _statusResetTimer.Stop(); _statusResetTimer = null; }
@@ -1194,8 +1204,20 @@ namespace AgyAuthManager
             if (versionBadge != null)
             {
                 versionBadge.ToolTip = string.IsNullOrWhiteSpace(_auth.AppCommit)
-                    ? ("Antigravity 账号切换中心 v" + _auth.AppVersion)
-                    : string.Format("Antigravity 账号切换中心 v{0}（构建 {1}）", _auth.AppVersion, _auth.AppCommit);
+                    ? ("Antigravity 账号切换中心 v" + _auth.AppVersion + " · 点击检查在线更新")
+                    : string.Format("Antigravity 账号切换中心 v{0}（构建 {1}） · 点击检查在线更新", _auth.AppVersion, _auth.AppCommit);
+                versionBadge.MouseLeftButtonUp += async delegate(object s, MouseButtonEventArgs e)
+                {
+                    if (e.Handled || _selfTest || _busy || _updateRunning) return;
+                    e.Handled = true;
+                    await CheckAndInstallUpdateAsync(manual: true);
+                };
+            }
+            _checkUpdateBtn = _mainWindow.FindName("CheckUpdateButton") as Button;
+            _checkUpdateText = _mainWindow.FindName("CheckUpdateText") as TextBlock;
+            if (_checkUpdateBtn != null)
+            {
+                _checkUpdateBtn.Click += async delegate { await CheckAndInstallUpdateAsync(manual: true); };
             }
             var githubBtn = _mainWindow.FindName("GitHubLinkButton") as Button;
             if (githubBtn != null)
@@ -1387,6 +1409,11 @@ namespace AgyAuthManager
 
         public void RestoreFromTray()
         {
+            RestoreFromTray(true);
+        }
+
+        public void RestoreFromTray(bool triggerRefresh)
+        {
             if (_mainWindow == null) return;
             _isHiddenToTray = false;
             if (!_mainWindow.IsVisible) _mainWindow.Show();
@@ -1395,7 +1422,7 @@ namespace AgyAuthManager
             _mainWindow.Topmost = true;
             _mainWindow.Topmost = false;
             _mainWindow.Focus();
-            if (!_busy && !_selfTest)
+            if (triggerRefresh && !_busy && !_selfTest)
             {
                 var _ = RefreshAccountsAsync(showToast: false);
                 var __ = AutoSyncSubscriptionQuotasAsync(force: false);
@@ -1574,6 +1601,17 @@ namespace AgyAuthManager
             refreshItem.Click += async delegate { await RefreshAccountsAsync(showToast: false); };
             menu.Items.Add(refreshItem);
 
+            string updateMenuHeader = _availableRelease != null
+                ? ("立即更新至 v" + _availableRelease.Version)
+                : "检查在线更新";
+            var updateItem = new MenuItem { Header = updateMenuHeader, IsEnabled = !_busy && !_updateRunning };
+            updateItem.Click += delegate
+            {
+                RestoreFromTray(false);
+                var _ = CheckAndInstallUpdateAsync(manual: true);
+            };
+            menu.Items.Add(updateItem);
+
             menu.Items.Add(new Separator());
 
             var trayToggle = new MenuItem { Header = "关闭时缩小到托盘", IsChecked = _auth.MinimizeToTray };
@@ -1642,7 +1680,10 @@ namespace AgyAuthManager
             _addBtn.IsEnabled = !_busy;
             _saveBtn.IsEnabled = !_busy;
             _refreshBtn.IsEnabled = !_busy;
+            if (_checkUpdateBtn != null) _checkUpdateBtn.IsEnabled = !_busy && !_updateRunning;
 
+            if (_updateRunning)
+                return;
             if (_busy)
                 SetStatusPill("正在处理，请稍候…", highlightBusy: true);
             else if (selected != null)
@@ -1919,6 +1960,7 @@ namespace AgyAuthManager
             if (_busy) return;
             _busy = true;
             foreach (var b in _allButtons) b.IsEnabled = false;
+            if (_checkUpdateBtn != null) _checkUpdateBtn.IsEnabled = false;
             _mainWindow.Cursor = Cursors.Wait;
             SetStatusPill(busyText, highlightBusy: true);
             try
@@ -2046,6 +2088,7 @@ namespace AgyAuthManager
 
             _busy = true;
             foreach (var b in _allButtons) b.IsEnabled = false;
+            if (_checkUpdateBtn != null) _checkUpdateBtn.IsEnabled = false;
             SetStatusPill("正在进行 Google OAuth 授权…", highlightBusy: true);
             try
             {
@@ -2441,9 +2484,182 @@ namespace AgyAuthManager
 
         #endregion
 
+        #region Online Self-Update
+
+        private void ApplyUpdateAvailableBadge(OnlineReleaseInfo rel)
+        {
+            _availableRelease = rel;
+            if (_checkUpdateBtn != null && _checkUpdateText != null)
+            {
+                var accent = _mainWindow.TryFindResource("AccentButton") as Style;
+                if (accent != null) _checkUpdateBtn.Style = accent;
+                _checkUpdateText.Text = "⬆ 更新 v" + rel.Version;
+                _checkUpdateBtn.ToolTip = string.Format("发现新版本 v{0}（当前 v{1}），点击立即下载并自动无感安装", rel.Version, _auth.AppVersion);
+            }
+        }
+
+        private void ResetUpdateButtonDefault()
+        {
+            _availableRelease = null;
+            if (_checkUpdateBtn != null && _checkUpdateText != null)
+            {
+                _checkUpdateBtn.ClearValue(FrameworkElement.StyleProperty);
+                _checkUpdateText.Text = "↻ 检查更新";
+                _checkUpdateBtn.ToolTip = "检查 GitHub 最新版本并自动无感安装";
+            }
+        }
+
+        private async Task SilentCheckForUpdateAsync()
+        {
+            if (_selfTest || _updateRunning || _forceExit) return;
+            try
+            {
+                var rel = await Task.Run(() => AppUpdater.FetchLatestRelease(_auth.RepositoryUrl, _auth.AppVersion));
+                if (_forceExit || _updateRunning || rel == null) return;
+                if (AppUpdater.CompareVersions(rel.Version, _auth.AppVersion) > 0 &&
+                    rel.ZipAsset != null && rel.SumsAsset != null)
+                {
+                    ApplyUpdateAvailableBadge(rel);
+                    if (!_busy && _mainWindow != null && _mainWindow.IsVisible)
+                    {
+                        SetStatusPill("发现新版本 v" + rel.Version + " · 点击右上角即可在线无感更新", highlightSuccess: true);
+                    }
+                }
+            }
+            catch
+            {
+                // Silent background check never disrupts user
+            }
+        }
+
+        private async Task CheckAndInstallUpdateAsync(bool manual)
+        {
+            if (_selfTest || _updateRunning || _busy || _forceExit) return;
+
+            _updateRunning = true;
+            _busy = true;
+            foreach (var b in _allButtons) b.IsEnabled = false;
+            if (_checkUpdateBtn != null) _checkUpdateBtn.IsEnabled = false;
+            _mainWindow.Cursor = Cursors.Wait;
+
+            try
+            {
+                OnlineReleaseInfo rel = _availableRelease;
+                if (rel == null)
+                {
+                    if (_checkUpdateText != null) _checkUpdateText.Text = "检查中…";
+                    SetStatusPill("正在检查 GitHub 最新版本…", highlightBusy: true);
+                    rel = await Task.Run(() => AppUpdater.FetchLatestRelease(_auth.RepositoryUrl, _auth.AppVersion));
+                }
+
+                if (_forceExit) return;
+
+                if (rel == null || AppUpdater.CompareVersions(rel.Version, _auth.AppVersion) <= 0)
+                {
+                    ResetUpdateButtonDefault();
+                    _busy = false;
+                    _updateRunning = false;
+                    _mainWindow.Cursor = null;
+                    UpdateSelectionState();
+                    SetStatusPill("✓ 当前已是最新版本 (v" + _auth.AppVersion + ")", highlightSuccess: true);
+                    return;
+                }
+
+                if (rel.ZipAsset == null || rel.SumsAsset == null)
+                {
+                    ResetUpdateButtonDefault();
+                    _busy = false;
+                    _updateRunning = false;
+                    _mainWindow.Cursor = null;
+                    UpdateSelectionState();
+                    SetStatusPill("发现新版本 v" + rel.Version + "（暂未发布 Windows 自动更新包）", highlightBusy: false);
+                    if (manual && !string.IsNullOrWhiteSpace(rel.HtmlUrl) &&
+                        rel.HtmlUrl.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var choice = MessageBox.Show(
+                            _mainWindow,
+                            string.Format("发现新版本 v{0}，但该版本暂未包含 Windows 自动更新包。\r\n是否打开 GitHub 发布页查看？", rel.Version),
+                            "发现新版本",
+                            MessageBoxButton.YesNo,
+                            MessageBoxImage.Information);
+                        if (choice == MessageBoxResult.Yes)
+                        {
+                            try { Process.Start(new ProcessStartInfo { FileName = rel.HtmlUrl, UseShellExecute = true }); } catch { }
+                        }
+                    }
+                    return;
+                }
+
+                ApplyUpdateAvailableBadge(rel);
+                if (_checkUpdateText != null) _checkUpdateText.Text = "准备下载…";
+                SetStatusPill("发现新版本 v" + rel.Version + "，正在下载并校验…", highlightBusy: true);
+
+                Action<int, string> progressCb = delegate(int pct, string statusMsg)
+                {
+                    if (_mainWindow == null || _forceExit) return;
+                    _mainWindow.Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (_forceExit) return;
+                        if (_checkUpdateText != null)
+                            _checkUpdateText.Text = pct >= 0 ? ("下载 " + pct + "%") : "预检中…";
+                        if (!string.IsNullOrEmpty(statusMsg))
+                            SetStatusPill(statusMsg, highlightBusy: true);
+                    }));
+                };
+
+                string stagedPayloadRoot = await Task.Run(() =>
+                    AppUpdater.DownloadAndStageRelease(rel, _auth.DeploymentRoot, _auth.AppVersion, progressCb));
+
+                if (_forceExit) return;
+
+                if (_checkUpdateText != null) _checkUpdateText.Text = "安装中…";
+                SetStatusPill("正在自动无感安装 v" + rel.Version + " 并重启…", highlightBusy: true);
+
+                await Task.Run(() => AppUpdater.ApplyStagedUpdate(stagedPayloadRoot, _auth.DeploymentRoot, rel));
+
+                var hwnd = new WindowInteropHelper(_mainWindow).Handle;
+                if (hwnd != IntPtr.Zero) _auth.SaveWindowState(hwnd);
+
+                string targetExe = Path.Combine(_auth.DeploymentRoot, @"bin\AgyAuthManager.exe");
+                int currentPid = Process.GetCurrentProcess().Id;
+                string restartArgs = string.Format(
+                    "--after-update --wait-pid={0} --updated-to={1}",
+                    currentPid,
+                    AuthService.ConvertToNativeArgument(rel.Version));
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = targetExe,
+                    Arguments = restartArgs,
+                    WorkingDirectory = _auth.DeploymentRoot,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+
+                ExitApplication();
+            }
+            catch (Exception ex)
+            {
+                var inner = ex is AggregateException ? ((AggregateException)ex).Flatten().InnerExceptions[0] : ex;
+                try { AppUpdater.CleanupStaleFiles(_auth.DeploymentRoot); } catch { }
+                _busy = false;
+                _updateRunning = false;
+                _mainWindow.Cursor = null;
+                if (_availableRelease != null) ApplyUpdateAvailableBadge(_availableRelease);
+                else ResetUpdateButtonDefault();
+                UpdateSelectionState();
+                SetStatusPill("更新检查未完成：" + inner.Message, highlightBusy: false);
+                if (manual)
+                {
+                    MessageBox.Show(_mainWindow, inner.Message, "在线更新未完成", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            }
+        }
+
+        #endregion
+
         #region Entry & Self-Test Suite
 
-        public void RunInteractive(EventWaitHandle activateEvent)
+        public void RunInteractive(EventWaitHandle activateEvent, EventWaitHandle checkUpdateEvent)
         {
             InitializeMainWindow();
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -2457,14 +2673,64 @@ namespace AgyAuthManager
                 }, null, -1, false);
             }
 
+            RegisteredWaitHandle rwhUpdate = null;
+            if (checkUpdateEvent != null)
+            {
+                rwhUpdate = ThreadPool.RegisterWaitForSingleObject(checkUpdateEvent, delegate
+                {
+                    _mainWindow.Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        RestoreFromTray(false);
+                        var _ = CheckAndInstallUpdateAsync(manual: true);
+                    }));
+                }, null, -1, false);
+            }
+
             _mainWindow.Closed += delegate { app.Shutdown(); };
             _mainWindow.ContentRendered += async delegate
             {
                 await RefreshAccountsAsync(showToast: false);
+                if (!string.IsNullOrWhiteSpace(_updatedToVersion))
+                {
+                    SetStatusPill("✓ 已自动无感更新至 v" + _updatedToVersion, highlightSuccess: true);
+                }
+
                 // Release cold startup/XAML-parse pages once initial UI render settles
                 var idleTrim = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
                 idleTrim.Tick += delegate { idleTrim.Stop(); Native.TrimMemory(true); };
                 idleTrim.Start();
+
+                // Online update check: immediate if invoked with --check-update, else silent check on startup + every 6h
+                if (_checkUpdateOnStart)
+                {
+                    var immediateUpdate = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+                    immediateUpdate.Tick += delegate
+                    {
+                        immediateUpdate.Stop();
+                        var _ = CheckAndInstallUpdateAsync(manual: true);
+                    };
+                    immediateUpdate.Start();
+                }
+                else
+                {
+                    var startupUpdateCheck = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+                    startupUpdateCheck.Tick += delegate
+                    {
+                        startupUpdateCheck.Stop();
+                        var _ = SilentCheckForUpdateAsync();
+                    };
+                    startupUpdateCheck.Start();
+                }
+
+                _updateAutoCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
+                _updateAutoCheckTimer.Tick += delegate
+                {
+                    if (!_isHiddenToTray)
+                    {
+                        var _ = SilentCheckForUpdateAsync();
+                    }
+                };
+                _updateAutoCheckTimer.Start();
 
                 // Background Subscription 5h/weekly quota sync (fast startup check + 5-min visible-only refresh)
                 var quotaStartupSync = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
@@ -2509,6 +2775,7 @@ namespace AgyAuthManager
             }
             finally
             {
+                if (rwhUpdate != null) rwhUpdate.Unregister(null);
                 if (rwh != null) rwh.Unregister(null);
                 CleanupNativeResources();
             }
@@ -2653,6 +2920,95 @@ namespace AgyAuthManager
                 if (ghBtn == null || !ghBtn.IsEnabled || !_auth.RepositoryUrl.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("主界面 GitHub 仓库直达链接按钮检查失败。");
                 ghBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (_checkUpdateBtn == null || _checkUpdateText == null || !_checkUpdateBtn.IsEnabled)
+                    throw new InvalidOperationException("主界面检查更新按钮缺失或未启用。");
+                _checkUpdateBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+                // Verify AppUpdater version comparison, strict Release JSON parsing, SHA-256 parsing, and NTFS hot-swap safety
+                if (AppUpdater.CompareVersions("1.0.2", "1.0.1") <= 0 ||
+                    AppUpdater.CompareVersions("1.0.10", "1.0.2") <= 0 ||
+                    AppUpdater.CompareVersions("1.0.2", "v1.0.2") != 0 ||
+                    AppUpdater.CompareVersions("1.0.2", "1.0.2-beta.1") <= 0 ||
+                    AppUpdater.CompareVersions("1.0.1", "1.0.2") >= 0)
+                    throw new InvalidOperationException("在线更新 SemVer 版本比较检查失败。");
+
+                string validRelJson = "{\"tag_name\":\"v1.0.9\",\"name\":\"v1.0.9\",\"draft\":false,\"prerelease\":false,\"html_url\":\"https://github.com/unisong/agy-auth/releases/tag/v1.0.9\",\"assets\":[{\"name\":\"agy-auth-windows-x64-v1.0.9.zip\",\"browser_download_url\":\"https://github.com/unisong/agy-auth/releases/download/v1.0.9/agy-auth-windows-x64-v1.0.9.zip\",\"size\":12345},{\"name\":\"SHA256SUMS.txt\",\"browser_download_url\":\"https://github.com/unisong/agy-auth/releases/download/v1.0.9/SHA256SUMS.txt\",\"size\":128}]}";
+                var parsedRel = AppUpdater.ParseLatestReleaseJson(validRelJson, "https://github.com/unisong/agy-auth/releases/download/");
+                if (parsedRel == null || parsedRel.Version != "1.0.9" || parsedRel.ZipAsset == null || parsedRel.SumsAsset == null)
+                    throw new InvalidOperationException("在线更新 Release JSON 解析检查失败。");
+
+                string badOriginJson = validRelJson.Replace("https://github.com/unisong/agy-auth/releases/download/", "https://evil.example.com/releases/download/");
+                var parsedBad = AppUpdater.ParseLatestReleaseJson(badOriginJson, "https://github.com/unisong/agy-auth/releases/download/");
+                if (parsedBad != null && (parsedBad.ZipAsset != null || parsedBad.SumsAsset != null))
+                    throw new InvalidOperationException("在线更新未拦截非可信来源的资产下载地址。");
+
+                string sampleHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+                if (AppUpdater.ParseExpectedSha256(sampleHash + "  agy-auth-windows-x64-v1.0.9.zip\r\n", "agy-auth-windows-x64-v1.0.9.zip") != sampleHash ||
+                    AppUpdater.ParseExpectedSha256(sampleHash + " *agy-auth-windows-x64-v1.0.9.zip\n", "agy-auth-windows-x64-v1.0.9.zip") != sampleHash)
+                    throw new InvalidOperationException("在线更新 SHA256SUMS 解析检查失败。");
+
+                string updaterSandbox = Path.Combine(Path.GetTempPath(), "agy-updater-selftest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                try
+                {
+                    string sbDeployAgy = Path.Combine(updaterSandbox, @"deploy\agy-auth");
+                    string sbDeployBin = Path.Combine(sbDeployAgy, "bin");
+                    string sbDeployPriv = Path.Combine(sbDeployAgy, @"private\accounts");
+                    string sbDeployLauncherDir = Path.Combine(updaterSandbox, @"deploy\launcher");
+                    Directory.CreateDirectory(sbDeployBin);
+                    Directory.CreateDirectory(sbDeployPriv);
+                    Directory.CreateDirectory(sbDeployLauncherDir);
+
+                    string liveMgr = Path.Combine(sbDeployBin, "AgyAuthManager.exe");
+                    string liveCli = Path.Combine(sbDeployBin, "agy-auth.exe");
+                    string liveLauncher = Path.Combine(sbDeployLauncherDir, "AntigravityLauncher.exe");
+                    string livePrivAcct = Path.Combine(sbDeployPriv, "acct_test.json");
+                    string liveSettings = Path.Combine(sbDeployAgy, "settings.json");
+                    string liveUiState = Path.Combine(sbDeployAgy, "ui-state.json");
+                    File.WriteAllText(liveMgr, "old-manager-v1", new UTF8Encoding(false));
+                    File.WriteAllText(liveCli, "old-cli-v1", new UTF8Encoding(false));
+                    File.WriteAllText(liveLauncher, "old-launcher-v1", new UTF8Encoding(false));
+                    File.WriteAllText(livePrivAcct, "keep-private", new UTF8Encoding(false));
+                    File.WriteAllText(liveSettings, "keep-settings", new UTF8Encoding(false));
+                    File.WriteAllText(liveUiState, "keep-ui-state", new UTF8Encoding(false));
+
+                    string sbPayload = Path.Combine(updaterSandbox, "payload");
+                    string sbPayAgy = Path.Combine(sbPayload, "agy-auth");
+                    Directory.CreateDirectory(Path.Combine(sbPayAgy, "bin"));
+                    Directory.CreateDirectory(Path.Combine(sbPayAgy, "ui"));
+                    Directory.CreateDirectory(Path.Combine(sbPayAgy, @"private\accounts"));
+                    Directory.CreateDirectory(Path.Combine(sbPayload, "launcher"));
+                    File.WriteAllText(Path.Combine(sbPayAgy, @"bin\AgyAuthManager.exe"), "new-manager-v2", new UTF8Encoding(false));
+                    File.WriteAllText(Path.Combine(sbPayAgy, @"bin\agy-auth.exe"), "new-cli-v2", new UTF8Encoding(false));
+                    File.WriteAllText(Path.Combine(sbPayAgy, @"ui\Main.xaml"), "<Window/>", new UTF8Encoding(false));
+                    File.WriteAllText(Path.Combine(sbPayAgy, @"private\accounts\acct_test.json"), "MUST-NOT-OVERWRITE", new UTF8Encoding(false));
+                    File.WriteAllText(Path.Combine(sbPayAgy, "settings.json"), "MUST-NOT-OVERWRITE", new UTF8Encoding(false));
+                    File.WriteAllText(Path.Combine(sbPayload, @"launcher\AntigravityLauncher.exe"), "new-launcher-v2", new UTF8Encoding(false));
+
+                    // Mark liveMgr ReadOnly to deterministically trigger the exact NTFS UnauthorizedAccessException -> rename-aside hot-swap path
+                    File.SetAttributes(liveMgr, FileAttributes.ReadOnly);
+                    AppUpdater.ApplyStagedUpdate(sbPayload, sbDeployAgy, new OnlineReleaseInfo { Version = "1.0.9", TagName = "v1.0.9" });
+                    var asideFiles = Directory.GetFiles(sbDeployBin, "AgyAuthManager.old.*.exe");
+                    if (File.ReadAllText(liveMgr, Encoding.UTF8) != "new-manager-v2" ||
+                        File.ReadAllText(liveCli, Encoding.UTF8) != "new-cli-v2" ||
+                        File.ReadAllText(liveLauncher, Encoding.UTF8) != "new-launcher-v2" ||
+                        asideFiles.Length != 1)
+                        throw new InvalidOperationException("在线更新 NTFS 进程中热替换检查失败。");
+                    if (File.ReadAllText(livePrivAcct, Encoding.UTF8) != "keep-private" ||
+                        File.ReadAllText(liveSettings, Encoding.UTF8) != "keep-settings" ||
+                        File.ReadAllText(liveUiState, Encoding.UTF8) != "keep-ui-state")
+                        throw new InvalidOperationException("在线更新未保护用户私密数据或本地配置。");
+                    if (!File.ReadAllText(Path.Combine(sbDeployAgy, "deployment.json"), Encoding.UTF8).Contains("\"1.0.9\""))
+                        throw new InvalidOperationException("在线更新未刷新 deployment.json 版本元数据。");
+
+                    foreach (var af in asideFiles) { File.SetAttributes(af, FileAttributes.Normal); }
+                    AppUpdater.CleanupStaleFiles(sbDeployAgy);
+                    if (Directory.GetFiles(sbDeployBin, "*.old.*.exe").Length != 0)
+                        throw new InvalidOperationException("在线更新重启后未清理旧版本残留文件。");
+                }
+                finally
+                {
+                    try { if (Directory.Exists(updaterSandbox)) Directory.Delete(updaterSandbox, true); } catch { }
+                }
 
                 showOffscreen(_mainWindow);
                 SetAccountList(_auth.GetAccounts());
@@ -3072,7 +3428,7 @@ namespace AgyAuthManager
                 _mainWindow.Close();
 
                 Console.WriteLine(string.Format(
-                    "GUI_COMPONENTS_OK; Host=NativeWPF; PerMonitorDpiAware=True; WindowDpi={0}; RenderDpi={1}; PreviewScales=100,150,200; FilterPills=OK; CloudCredits=OK; EmptyAndSelection=OK; DialogsAndValidation=OK; DeleteCancelAndConfirm=OK; EditAlias=OK; CloseToTray=OK; ActiveWS={2}MB; ActivePriv={3}MB; TrayWS={4}MB",
+                    "GUI_COMPONENTS_OK; Host=NativeWPF; PerMonitorDpiAware=True; WindowDpi={0}; RenderDpi={1}; PreviewScales=100,150,200; FilterPills=OK; CloudCredits=OK; OnlineUpdater=OK; EmptyAndSelection=OK; DialogsAndValidation=OK; DeleteCancelAndConfirm=OK; EditAlias=OK; CloseToTray=OK; ActiveWS={2}MB; ActivePriv={3}MB; TrayWS={4}MB",
                     dpi, renderDpi, activeWsMb, activePrivMb, trayWsMb));
                 return 0;
             }
@@ -3104,26 +3460,95 @@ namespace AgyAuthManager
             // while remaining instant and razor-sharp for static Fluent desktop UI.
             RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
 
-            bool selfTest = args.Any(a =>
-                string.Equals(a, "--self-test", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(a, "-SelfTest", StringComparison.OrdinalIgnoreCase));
+            bool selfTest = false;
+            bool afterUpdate = false;
+            bool checkUpdate = false;
+            int waitPid = 0;
+            string updatedTo = "";
+            for (int i = 0; i < args.Length; i++)
+            {
+                string a = args[i] ?? "";
+                if (string.Equals(a, "--self-test", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(a, "-SelfTest", StringComparison.OrdinalIgnoreCase))
+                {
+                    selfTest = true;
+                }
+                else if (string.Equals(a, "--after-update", StringComparison.OrdinalIgnoreCase))
+                {
+                    afterUpdate = true;
+                }
+                else if (string.Equals(a, "--check-update", StringComparison.OrdinalIgnoreCase))
+                {
+                    checkUpdate = true;
+                }
+                else if (a.StartsWith("--wait-pid=", StringComparison.OrdinalIgnoreCase))
+                {
+                    int parsed;
+                    if (int.TryParse(a.Substring("--wait-pid=".Length).Trim(), out parsed) && parsed > 0)
+                        waitPid = parsed;
+                }
+                else if (a.StartsWith("--updated-to=", StringComparison.OrdinalIgnoreCase))
+                {
+                    updatedTo = a.Substring("--updated-to=".Length).Trim().Trim('"');
+                }
+            }
 
             string exeDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
             string deploymentRoot = Path.GetFileName(exeDir).Equals("bin", StringComparison.OrdinalIgnoreCase)
                 ? Directory.GetParent(exeDir).FullName
                 : exeDir;
 
+            if (!selfTest && waitPid > 0)
+            {
+                try
+                {
+                    using (var oldProc = Process.GetProcessById(waitPid))
+                    {
+                        if (!oldProc.HasExited) oldProc.WaitForExit(8000);
+                    }
+                }
+                catch { }
+            }
+
             try
             {
                 var auth = new AuthService(deploymentRoot);
-                var app = new ManagerApp(auth, selfTest);
+                var app = new ManagerApp(auth, selfTest, updatedTo, checkUpdate);
                 if (selfTest) return app.RunSelfTest();
 
-                bool createdNew;
-                using (var mutex = new Mutex(true, @"Local\Antigravity.AccountManager.SingleInstance.v1", out createdNew))
+                Mutex mutex = null;
+                bool createdNew = false;
+                try
                 {
+                    int attempts = afterUpdate ? 30 : 1;
+                    for (int attempt = 0; attempt < attempts; attempt++)
+                    {
+                        mutex = new Mutex(true, @"Local\Antigravity.AccountManager.SingleInstance.v1", out createdNew);
+                        if (createdNew) break;
+                        if (attempt + 1 < attempts)
+                        {
+                            mutex.Dispose();
+                            mutex = null;
+                            Thread.Sleep(100);
+                        }
+                    }
+
                     if (!createdNew)
                     {
+                        if (checkUpdate)
+                        {
+                            bool signaledUpdate = false;
+                            try
+                            {
+                                using (var updEvt = EventWaitHandle.OpenExisting(@"Local\Antigravity.AccountManager.CheckUpdate.v1"))
+                                {
+                                    updEvt.Set();
+                                    signaledUpdate = true;
+                                }
+                            }
+                            catch { }
+                            if (signaledUpdate) return 0;
+                        }
                         try
                         {
                             using (var evt = EventWaitHandle.OpenExisting(@"Local\Antigravity.AccountManager.Activate.v1"))
@@ -3134,11 +3559,20 @@ namespace AgyAuthManager
                         catch { }
                         return 0;
                     }
+
+                    // Clean up leftover .old.*.exe / .next / update-stage files from a prior seamless update
+                    AppUpdater.CleanupStaleFiles(deploymentRoot);
+
                     using (var activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Antigravity.AccountManager.Activate.v1"))
+                    using (var checkUpdateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Antigravity.AccountManager.CheckUpdate.v1"))
                     {
-                        app.RunInteractive(activateEvent);
+                        app.RunInteractive(activateEvent, checkUpdateEvent);
                         return 0;
                     }
+                }
+                finally
+                {
+                    if (mutex != null) mutex.Dispose();
                 }
             }
             catch (Exception ex)

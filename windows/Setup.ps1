@@ -47,7 +47,7 @@ $launcher = Join-Path $PSScriptRoot 'launcher\AntigravityLauncher.exe'
 $appIcon = Join-Path $gui 'ui\assets\agy-auth.ico'
 $iconLocation = if (Test-Path -LiteralPath $appIcon -PathType Leaf) { $appIcon + ',0' } else { $DesktopBinary + ',0' }
 $shell = New-Object -ComObject WScript.Shell
-foreach ($entry in @(@('Account Manager.lnk','manager'),@('Update Tool.lnk','update-auth'))) {
+foreach ($entry in @(@('Account Manager.lnk','manager'))) {
     $shortcut = $shell.CreateShortcut((Join-Path $gui $entry[0]))
     $shortcut.TargetPath = $launcher
     $shortcut.Arguments = $entry[1]
